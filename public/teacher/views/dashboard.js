@@ -341,10 +341,17 @@ export async function mount(root, ctx) {
       h(
         'td',
         actionRow(
-          iconButton('cast', t('teacher.live_worksheet'), {
-            kind: 'secondary',
-            onClick: () => startLive(assignment),
-          }),
+          h(
+            'button.btn.btn-sm.btn-secondary',
+            {
+              type: 'button',
+              title: t('teacher.live_worksheet'),
+              'aria-label': t('teacher.live_worksheet'),
+              on: { click: () => startLive(assignment) },
+            },
+            h('span', { html: icon('cast', { size: 15 }) }),
+            h('span', { text: ` ${t('teacher.live_start_short')}` }),
+          ),
           iconButton('chart', t('teacher.open_live'), {
             kind: 'secondary',
             onClick: () => navigate(`/teacher/assignment?id=${encodeURIComponent(assignment.id)}`),
