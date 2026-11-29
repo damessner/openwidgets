@@ -1228,3 +1228,6 @@
 .chat-input-row { display: flex; gap: 6px; padding: 10px; border-top: 1px solid var(--border); }
 .chat-input { flex: 1; }
 .chat-action { margin-top: 6px; display: inline-block; }
+
+/* hidden attribute must win over display:flex */
+.chat-panel[hidden] { display: none; }
