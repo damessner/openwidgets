@@ -227,6 +227,17 @@ export async function mount(root, ctx) {
     }
   }
 
+  /** "Live Worksheet": create/resume an ephemeral live round and open the control room. */
+  async function startLive(assignment) {
+    try {
+      const data = await post(`/api/assignments/${encodeURIComponent(assignment.id)}/live`, {});
+      const code = data && data.session && data.session.code;
+      if (code) navigate(`/teacher/live?code=${encodeURIComponent(code)}`);
+    } catch (error) {
+      toast(errorMessage(error), 'error');
+    }
+  }
+
   async function copyJoinLink(assignment) {
     const ok = await copyText(joinUrlForCode(assignment.code));
     toast(ok ? t('common.copied') : t('teacher.copy_manual'), ok ? 'success' : 'warning');
@@ -330,6 +341,10 @@ export async function mount(root, ctx) {
       h(
         'td',
         actionRow(
+          iconButton('cast', t('teacher.live_worksheet'), {
+            kind: 'secondary',
+            onClick: () => startLive(assignment),
+          }),
           iconButton('chart', t('teacher.open_live'), {
             kind: 'secondary',
             onClick: () => navigate(`/teacher/assignment?id=${encodeURIComponent(assignment.id)}`),
