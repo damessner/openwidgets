@@ -326,6 +326,7 @@ export function livePlayer(row, order, responseRows) {
     score: roundScore(row.score),
     maxScore: roundScore(row.max_score),
     lastSeenAt: row.last_seen_at || null,
+    startedAt: row.started_at || null,
     online: isOnline(row.last_seen_at),
     items,
     flags: participantFlags(row),
