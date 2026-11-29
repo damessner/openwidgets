@@ -48,7 +48,7 @@ import {
 import { icon } from './lib/icons.js';
 import { mountItem, getRenderer } from './render/index.js';
 import { hashString } from '../shared/util.js';
-import { currentPageIndex as computeCurrentPageIndex } from '../shared/activity.js';
+import { currentPageIndex as computeCurrentPageIndex, resolvePageLayout } from '../shared/activity.js';
 
 // ---------------------------------------------------------------------------
 // i18n (DE first, EN second; keys are namespaced student.*)
@@ -2043,13 +2043,42 @@ function buildWorksheetScreen() {
     if (state.pageBanner) wrap.appendChild(buildPageBanner());
   }
   wrap.appendChild(buildTaskNav());
-  const list = h('ul.student-items.compact');
-  items.forEach((item, index) => {
-    const li = h('li');
-    li.appendChild(createItemCard(item, index));
-    list.appendChild(li);
-  });
-  wrap.appendChild(list);
+  // Split layout for reading pages (text left, tasks right; iPad landscape).
+  const page = paged ? currentPage() : null;
+  const layout = page ? resolvePageLayout(page, state.items) : 'single';
+  if (layout === 'split') {
+    const isTextBlock = (item) => item.type === 'text' && !(Number(item.points) > 0);
+    const texts = items.filter(isTextBlock);
+    const tasks = items.filter((item) => !isTextBlock(item));
+    const grid = h('div.split-page');
+    const left = h('div.split-left');
+    const leftList = h('ul.student-items.compact');
+    texts.forEach((item, index) => {
+      const li = h('li');
+      li.appendChild(createItemCard(item, index));
+      leftList.appendChild(li);
+    });
+    left.appendChild(leftList);
+    const right = h('div.split-right');
+    const rightList = h('ul.student-items.compact');
+    tasks.forEach((item, index) => {
+      const li = h('li');
+      li.appendChild(createItemCard(item, index));
+      rightList.appendChild(li);
+    });
+    right.appendChild(rightList);
+    grid.appendChild(left);
+    grid.appendChild(right);
+    wrap.appendChild(grid);
+  } else {
+    const list = h('ul.student-items.compact');
+    items.forEach((item, index) => {
+      const li = h('li');
+      li.appendChild(createItemCard(item, index));
+      list.appendChild(li);
+    });
+    wrap.appendChild(list);
+  }
   if (paged && !allPagesPassed()) {
     wrap.appendChild(buildPageBar());
   } else {

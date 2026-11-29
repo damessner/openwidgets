@@ -669,6 +669,26 @@ body.student-page {
   margin-bottom: var(--space-3);
 }
 
+/* split page: reading text left, tasks right (iPad landscape); stacks on portrait */
+.split-page {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-3);
+  align-items: start;
+}
+.split-left {
+  position: sticky;
+  top: 76px;
+}
+@media (max-width: 900px), (orientation: portrait) {
+  .split-page {
+    grid-template-columns: 1fr;
+  }
+  .split-left {
+    position: static;
+  }
+}
+
 /* ---------------------------------------------------------------- result screen */
 
 .student-result {

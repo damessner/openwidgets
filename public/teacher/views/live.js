@@ -2,11 +2,12 @@
 // Big QR for /l/<code>, session controls (start/next/prev/restart/end),
 // audio broadcast (play/pause/replay for all students) and per-task live
 // bars (green = correct, red = wrong, grey = open), updated over SSE.
-import { t, onLocaleChange } from '/lib/i18n.js';
+import { t, onLocaleChange, getLocale } from '/lib/i18n.js';
 import { get, post, errorMessage } from '/lib/api.js';
 import { h, qs, clear, toast, formatNumber } from '/lib/dom.js';
 import { icon } from '/lib/icons.js';
 import { qrSvg } from '/lib/qr.js';
+import { mountItem } from '/render/index.js';
 import { joinUrlForCode } from '../lib/core.js';
 
 function absoluteUrl(pathOrUrl) {
@@ -31,9 +32,13 @@ export async function mount(root, ctx) {
     session: null,
     steps: [],
     stats: { step: null, items: [], participants: [] },
+    previewItems: [],
   };
 
   const wrapper = h('div.live-view');
+  const previewViews = new Map();
+  let previewHost = null;
+  let timerInput = null;
 
   function render() {
     if (disposed) return;
@@ -56,14 +61,34 @@ export async function mount(root, ctx) {
                 total: formatNumber(session.stepCount || 0),
               }),
             }),
+            session.stepExpiresAt
+              ? h('span.badge.badge-warning', {
+                  text: `⏱ ${new Date(session.stepExpiresAt).toLocaleTimeString(getLocale() === 'de' ? 'de-AT' : 'en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`,
+                  title: t('teacher.live_timer_running'),
+                })
+              : null,
           ]),
         ]),
-        h('div.row.gap-2', [
+        h('div.row.gap-2.wrap.items-center', [
           renderControlBtn('start', t('teacher.live_start'), 'play', session.status === 'live'),
           renderControlBtn('prev', t('teacher.live_prev'), 'arrow-left', session.status !== 'live'),
           renderControlBtn('next', t('teacher.live_next'), 'arrow-right', session.status !== 'live'),
           renderControlBtn('restart', t('teacher.live_restart'), 'restart', false),
           renderControlBtn('end', t('teacher.live_end'), 'stop', session.status === 'done'),
+          h('label.row.gap-1.items-center.small.muted.mb-0', { title: t('teacher.live_timer_help') }, [
+            h('span', { html: icon('timer', { size: 15 }) }),
+            (timerInput = h('input.input.input-sm', {
+              type: 'number',
+              min: 1,
+              max: 600,
+              step: 1,
+              placeholder: t('teacher.live_timer_placeholder'),
+              style: 'width: 5.5rem',
+              'aria-label': t('teacher.live_timer_placeholder'),
+            })),
+            h('span', { text: 'min' }),
+          ]),
+          timerSetBtn(),
         ]),
       ]),
     );
@@ -96,9 +121,43 @@ export async function mount(root, ctx) {
     );
     wrapper.appendChild(share);
 
-    // --- audio broadcast ----------------------------------------------------
+    // --- audio policy + transport -------------------------------------------
+    const policy = (state.session && state.session.audioPolicy) || { broadcast: true, pupilPlay: true, maxPlays: null };
     const audioCard = h('div.card.compact.mb-4');
-    audioCard.appendChild(h('h3.card-title', t('teacher.live_step_title')));
+    audioCard.appendChild(h('h3.card-title', t('teacher.live_audio_title')));
+    // where does play go?
+    const modeTeacher = h('input', { type: 'radio', name: 'live-audio-mode', id: 'live-audio-teacher', checked: policy.broadcast === false });
+    const modeAll = h('input', { type: 'radio', name: 'live-audio-mode', id: 'live-audio-all', checked: policy.broadcast !== false });
+    const pupilPlayToggle = h('input', { type: 'checkbox', id: 'live-pupil-play', checked: policy.pupilPlay !== false });
+    const maxPlaysInput = h('input.input.input-sm', {
+      type: 'number', min: 1, max: 99, step: 1, id: 'live-max-plays',
+      style: 'width: 5rem',
+      placeholder: '∞',
+      value: policy.maxPlays === null || policy.maxPlays === undefined ? '' : String(policy.maxPlays),
+    });
+    const savePolicyBtn = h('button.btn.btn-sm.btn-primary', { type: 'button' }, t('common.save'));
+    savePolicyBtn.addEventListener('click', async () => {
+      try {
+        await post(`/api/live/${encodeURIComponent(code)}/audio-policy`, {
+          broadcast: modeAll.checked,
+          pupilPlay: pupilPlayToggle.checked,
+          maxPlays: maxPlaysInput.value === '' ? null : Number(maxPlaysInput.value),
+        });
+        toast(t('common.saved'), 'info');
+        await load();
+      } catch (error) {
+        toast(errorMessage(error), 'error');
+      }
+    });
+    audioCard.appendChild(
+      h('div.row.wrap.gap-3.items-center.mt-2', [
+        h('label.row.gap-1.items-center.small', [modeTeacher, h('span', { text: t('teacher.live_audio_teacher_only') })]),
+        h('label.row.gap-1.items-center.small', [modeAll, h('span', { text: t('teacher.live_audio_all') })]),
+        h('label.row.gap-1.items-center.small', [pupilPlayToggle, h('span', { text: t('teacher.live_audio_pupil_play') })]),
+        h('label.row.gap-1.items-center.small', [h('span', { text: t('teacher.live_audio_max_plays') }), maxPlaysInput]),
+        savePolicyBtn,
+      ]),
+    );
     audioCard.appendChild(
       h('div.row.gap-2.wrap.mt-2', [
         audioBtn('play', t('teacher.live_audio_play'), 'play'),
@@ -106,7 +165,16 @@ export async function mount(root, ctx) {
         audioBtn('replay', t('teacher.live_audio_replay'), 'replay'),
       ]),
     );
+    audioCard.appendChild(h('p.help.mb-0', t('teacher.live_audio_help')));
     wrapper.appendChild(audioCard);
+
+    // --- current page preview (teacher device playback in teacher-only mode) -
+    const previewCard = h('div.card.compact.mb-4');
+    previewCard.appendChild(h('h3.card-title', t('teacher.live_step_title')));
+    previewHost = h('div.live-preview');
+    previewCard.appendChild(previewHost);
+    wrapper.appendChild(previewCard);
+    renderPreview();
 
     // --- participants -------------------------------------------------------
     const plist = h('div.card.compact.mb-4');
@@ -145,13 +213,22 @@ export async function mount(root, ctx) {
     }
   }
 
+  function timerMinutes() {
+    if (!timerInput || timerInput.value === '') return null;
+    const parsed = Number(timerInput.value);
+    return Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed) : null;
+  }
+
   function renderControlBtn(action, label, iconName, disabled) {
     const btn = h('button.btn.btn-sm.btn-secondary', { type: 'button' }, h('span', { html: icon(iconName, { size: 16 }) }), ` ${label}`);
     btn.disabled = !!disabled;
     btn.addEventListener('click', async () => {
       btn.disabled = true;
       try {
-        await post(`/api/live/${encodeURIComponent(code)}/control`, { action });
+        const body = { action };
+        const minutes = timerMinutes();
+        if (minutes && (action === 'start' || action === 'next' || action === 'restart')) body.timerMinutes = minutes;
+        await post(`/api/live/${encodeURIComponent(code)}/control`, body);
         await load();
       } catch (error) {
         toast(errorMessage(error), 'error');
@@ -162,11 +239,84 @@ export async function mount(root, ctx) {
     return btn;
   }
 
+  function timerSetBtn() {
+    const setBtn = h('button.btn.btn-sm.btn-secondary', { type: 'button' }, h('span', { html: icon('timer', { size: 15 }) }), ` ${t('teacher.live_timer_set')}`);
+    setBtn.addEventListener('click', async () => {
+      try {
+        await post(`/api/live/${encodeURIComponent(code)}/timer`, { minutes: timerMinutes() });
+        await load();
+      } catch (error) {
+        toast(errorMessage(error), 'error');
+      }
+    });
+    const clearBtn = h('button.btn.btn-sm.btn-ghost', { type: 'button', title: t('teacher.live_timer_clear') }, t('teacher.live_timer_clear'));
+    clearBtn.addEventListener('click', async () => {
+      try {
+        await post(`/api/live/${encodeURIComponent(code)}/timer`, { minutes: null });
+        await load();
+      } catch (error) {
+        toast(errorMessage(error), 'error');
+      }
+    });
+    return h('span.row.gap-1', [setBtn, clearBtn]);
+  }
+
+  /** Mount the current step read-only (teacher-only audio playback happens here). */
+  function renderPreview() {
+    if (!previewHost) return;
+    for (const view of previewViews.values()) {
+      try {
+        if (view.renderer && typeof view.renderer.destroy === 'function') view.renderer.destroy();
+      } catch { /* ignore */ }
+    }
+    previewViews.clear();
+    clear(previewHost);
+    const items = state.previewItems || [];
+    if (!items.length) {
+      previewHost.appendChild(h('p.small.muted.mb-0', t('teacher.live_no_items')));
+      return;
+    }
+    const list = h('ul.student-items.compact');
+    items.forEach((item, index) => {
+      const li = h('li');
+      const section = h('section.card.student-item', { dataset: { itemId: item.id } });
+      const content = h('div.student-item-content');
+      section.appendChild(content);
+      const renderer = mountItem(content, {
+        item,
+        response: null,
+        mode: 'preview',
+        locale: getLocale(),
+        seed: `preview-${item.id}`,
+        disabled: true,
+      });
+      previewViews.set(item.id, { renderer });
+      li.appendChild(section);
+      list.appendChild(li);
+    });
+    previewHost.appendChild(list);
+  }
+
   function audioBtn(action, label, iconName) {
     const btn = h('button.btn.btn-sm.btn-secondary', { type: 'button' }, h('span', { html: icon(iconName, { size: 16 }) }), ` ${label}`);
     btn.addEventListener('click', async () => {
+      const policy = (state.session && state.session.audioPolicy) || { broadcast: true };
       try {
-        await post(`/api/live/${encodeURIComponent(code)}/audio`, { action });
+        if (policy.broadcast !== false) {
+          // broadcast mode: tell every student device to play/pause/replay
+          await post(`/api/live/${encodeURIComponent(code)}/audio`, { action });
+        } else {
+          // teacher-only mode: play locally in the preview card
+          const audios = [...(previewHost ? previewHost.querySelectorAll('audio') : [])];
+          for (const audio of audios) {
+            if (action === 'play' || action === 'replay') {
+              if (action === 'replay') audio.currentTime = 0;
+              audio.play().catch(() => {});
+            } else {
+              audio.pause();
+            }
+          }
+        }
       } catch (error) {
         toast(errorMessage(error), 'error');
       }
@@ -200,6 +350,7 @@ export async function mount(root, ctx) {
     state.session = data.session;
     state.steps = data.steps || [];
     state.stats = data.stats || { items: [], participants: [] };
+    state.previewItems = Array.isArray(data.previewItems) ? data.previewItems : [];
     render();
   }
 
@@ -218,6 +369,7 @@ export async function mount(root, ctx) {
         state.session = data.session || state.session;
         state.steps = data.steps || state.steps;
         state.stats = data.stats || state.stats;
+        state.previewItems = Array.isArray(data.previewItems) ? data.previewItems : state.previewItems;
         render();
       } else if (data.type === 'stats') {
         state.stats = data.stats || state.stats;
@@ -225,6 +377,7 @@ export async function mount(root, ctx) {
       } else if (data.type === 'session') {
         state.session = data.session || state.session;
         if (data.stats) state.stats = data.stats;
+        if (Array.isArray(data.previewItems)) state.previewItems = data.previewItems;
         render();
       } else if (data.type === 'participant') {
         if (data.stats) state.stats = data.stats;

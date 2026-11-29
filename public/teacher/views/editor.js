@@ -1260,10 +1260,26 @@ export async function mount(root, ctx) {
         renderPages();
         scheduleChange();
       });
+      const layoutSelect = h(
+        'select.select.select-sm',
+        {
+          title: t('teacher.page_layout_help'),
+          on: {
+            change: (event) => {
+              page.layout = event.target.value;
+              scheduleChange();
+            },
+          },
+        },
+        h('option', { value: 'auto', selected: !page.layout || page.layout === 'auto' }, t('teacher.page_layout_auto')),
+        h('option', { value: 'single', selected: page.layout === 'single' }, t('teacher.page_layout_single')),
+        h('option', { value: 'split', selected: page.layout === 'split' }, t('teacher.page_layout_split')),
+      );
       pagesHost.appendChild(
         h('div.row.gap-2.items-center.mb-2', [
           h('span.badge.badge-primary', { text: `${t('teacher.page_label')} ${pages.indexOf(page) + 1}` }),
           h('div.grow', titleInput),
+          layoutSelect,
           delBtn,
         ]),
       );

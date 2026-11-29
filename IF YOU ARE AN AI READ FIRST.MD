@@ -142,22 +142,31 @@ unless they write English.
   baseUrl=https://api.mistral.ai, ttsModel=voxtral-mini-tts-3-0,
   voice=voice_478, voiceMap as above. `/api/capabilities` shows
   `llm:true, tts:true`.
-- **Pages + Live Worksheet (schema v9)**: `definition.pages:[{id,title,itemIds}]`
-  (manual grouping in the editor's "Seiten" card; every item in exactly one
-  page). Settings `pagesMode:"sequential"` → one page at a time, page submit
-  (`POST /api/participant/pages/:id/submit`), pass = all answered OR
-  ≥`pageMinPercent` (default 80), fail → `POST /api/participant/redo` wipes the
-  whole worksheet. Locked pages reject responses with 409 `page_locked`.
+- **Pages + Live Worksheet (schema v10)**: `definition.pages:[{id,title,itemIds,layout}]`
+  (`layout`: `auto`|`single`|`split`; auto→split when page has text block +
+  scoreable items → iPad landscape: text left, tasks right; set in the editor's
+  "Seiten" card per page). Settings `pagesMode:"sequential"` → one page at a
+  time, page submit (`POST /api/participant/pages/:id/submit`), pass = all
+  answered OR ≥`pageMinPercent` (default 80), fail → `POST /api/participant/redo`
+  wipes the whole worksheet. Locked pages reject responses with 409 `page_locked`.
   **Name rejoin** (`settings.nameRejoin`, default true): joining again with the
   same name resumes the in-progress attempt (fresh token, same participant).
   **Live sessions** (ephemeral, NOT graded into the assignment): teacher button
-  "Live-Arbeitsblatt" on the assignment dashboard → `POST /api/assignments/:id/live`
-  → control room `/teacher/live?code=…` (big QR for `/l/<code>`, start/next/prev/
-  restart/end, audio play/pause/replay broadcast, per-task green/red/open bars
-  via SSE). Students join `/l/<code>` by name only, are locked to the current
-  step and get `step`/`audio` events via `/api/live/participant/stream?token=`.
-  API contract: `docs/CONTRACT.md` §5.10. Tests: `test/live-pages.test.js`.
-  Prod example: MOCK SA activity (4 pages: Listening 1/2 + Reading 3/4).
+  "📡 Live" in the dashboard Actions column (activities + assignments tables)
+  → `POST /api/assignments/:id/live` → control room `/teacher/live?code=…`
+  (big QR for `/l/<code>`, start/next/prev/restart/end, **timer input per step**
+  (`POST /api/live/:code/timer`, `step_expires_at`, expired saves → 409
+  `step_time_up`), **audio-policy card** (`POST /api/live/:code/audio-policy`
+  `{broadcast,pupilPlay,maxPlays}` — broadcast=false → teacher plays locally in
+  the preview card; pupilPlay=false → self-play off; maxPlays → replay limit
+  counted in `live_audio_plays`, `POST /api/live/participant/audio-play`),
+  per-task green/red/open bars via SSE). Students join `/l/<code>` by name
+  only, are locked to the current step, get `step`/`audio`/`audioPolicy`/`timer`
+  events via `/api/live/participant/stream?token=`, countdown chip + split
+  layout per step. API contract: `docs/CONTRACT.md` §5.10. Tests:
+  `test/live-pages.test.js` (9 tests incl. timer/audio-policy/replay-limit).
+  Prod example: MOCK SA activity EVJMMU (4 pages: Listening 1/2 + Reading 3/4,
+  reading pages auto-split).
 
 ## Regenerating the listening audios (prod)
 

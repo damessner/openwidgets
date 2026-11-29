@@ -244,8 +244,19 @@ CREATE TABLE IF NOT EXISTS live_sessions (
   status TEXT NOT NULL DEFAULT 'lobby' CHECK (status IN ('lobby','live','done')),
   steps TEXT NOT NULL DEFAULT '[]',
   current_step INTEGER NOT NULL DEFAULT 0,
+  step_expires_at TEXT,
+  audio_policy TEXT NOT NULL DEFAULT '{"broadcast":true,"pupilPlay":true,"maxPlays":null}',
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS live_audio_plays (
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL REFERENCES live_sessions(id) ON DELETE CASCADE,
+  participant_id TEXT NOT NULL REFERENCES live_participants(id) ON DELETE CASCADE,
+  item_id TEXT NOT NULL,
+  plays INTEGER NOT NULL DEFAULT 0,
+  UNIQUE (participant_id, item_id)
 );
 
 CREATE TABLE IF NOT EXISTS live_participants (
@@ -294,11 +305,12 @@ CREATE INDEX IF NOT EXISTS idx_live_participants_session ON live_participants(se
 CREATE INDEX IF NOT EXISTS idx_live_responses_session ON live_responses(session_id, item_id);
 CREATE INDEX IF NOT EXISTS idx_live_responses_participant ON live_responses(participant_id);
 CREATE INDEX IF NOT EXISTS idx_page_results_participant ON page_results(participant_id, page_id);
+CREATE INDEX IF NOT EXISTS idx_live_audio_plays_session ON live_audio_plays(session_id, item_id);
 `;
 
 export const db = new DatabaseSync(config.dbPath);
 
-const SCHEMA_VERSION = 9;
+const SCHEMA_VERSION = 10;
 
 /**
  * Migration ladder. When the schema changes in v0.2+, append
@@ -504,6 +516,28 @@ const MIGRATIONS = [
       db.exec('CREATE INDEX IF NOT EXISTS idx_live_responses_session ON live_responses(session_id, item_id)');
       db.exec('CREATE INDEX IF NOT EXISTS idx_live_responses_participant ON live_responses(participant_id)');
       db.exec('CREATE INDEX IF NOT EXISTS idx_page_results_participant ON page_results(participant_id, page_id)');
+    },
+  },
+  {
+    version: 10,
+    up() {
+      // Live sessions: per-step timer deadline + audio policy; play counters.
+      const cols = db.prepare('PRAGMA table_info(live_sessions)').all().map((col) => col.name);
+      if (!cols.includes('step_expires_at')) {
+        db.exec('ALTER TABLE live_sessions ADD COLUMN step_expires_at TEXT');
+      }
+      if (!cols.includes('audio_policy')) {
+        db.exec(`ALTER TABLE live_sessions ADD COLUMN audio_policy TEXT NOT NULL DEFAULT '{"broadcast":true,"pupilPlay":true,"maxPlays":null}'`);
+      }
+      db.exec(`CREATE TABLE IF NOT EXISTS live_audio_plays (
+        id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL REFERENCES live_sessions(id) ON DELETE CASCADE,
+        participant_id TEXT NOT NULL REFERENCES live_participants(id) ON DELETE CASCADE,
+        item_id TEXT NOT NULL,
+        plays INTEGER NOT NULL DEFAULT 0,
+        UNIQUE (participant_id, item_id)
+      )`);
+      db.exec('CREATE INDEX IF NOT EXISTS idx_live_audio_plays_session ON live_audio_plays(session_id, item_id)');
     },
   },
 ];

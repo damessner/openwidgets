@@ -77,6 +77,25 @@ function currentStep(sessionRow) {
   return steps.length ? { index, ...steps[index] } : null;
 }
 
+const DEFAULT_AUDIO_POLICY = { broadcast: true, pupilPlay: true, maxPlays: null };
+
+function audioPolicyOf(sessionRow) {
+  const parsed = parseJson(sessionRow.audio_policy, null);
+  const src = parsed && typeof parsed === 'object' ? parsed : {};
+  const maxPlays = Number.isFinite(Number(src.maxPlays)) && Number(src.maxPlays) > 0 ? Math.floor(Number(src.maxPlays)) : null;
+  return {
+    broadcast: typeof src.broadcast === 'boolean' ? src.broadcast : true,
+    pupilPlay: typeof src.pupilPlay === 'boolean' ? src.pupilPlay : true,
+    maxPlays,
+  };
+}
+
+function stepExpired(sessionRow) {
+  if (!sessionRow.step_expires_at) return false;
+  const ms = Date.parse(sessionRow.step_expires_at);
+  return Number.isFinite(ms) && Date.now() > ms;
+}
+
 function sessionJson(sessionRow, activityRow) {
   const steps = stepsOf(sessionRow);
   const definition = activityRow ? definitionFromRow(activityRow) : null;
@@ -85,6 +104,9 @@ function sessionJson(sessionRow, activityRow) {
     status: sessionRow.status,
     step: Number(sessionRow.current_step) || 0,
     stepCount: steps.length,
+    stepExpiresAt: sessionRow.step_expires_at || null,
+    stepExpired: stepExpired(sessionRow),
+    audioPolicy: audioPolicyOf(sessionRow),
     title: activityRow ? activityRow.title : '',
     activityTitle: definition ? definition.title : '',
     template: activityRow ? activityRow.template : 'worksheet',
@@ -105,7 +127,7 @@ function stepItems(definition, step) {
 
 function stepMeta(step) {
   if (!step) return null;
-  return { id: step.id, title: step.title, index: step.index, itemCount: step.itemIds.length };
+  return { id: step.id, title: step.title, index: step.index, itemCount: step.itemIds.length, layout: step.layout || 'auto' };
 }
 
 function participantJson(row) {
@@ -181,8 +203,15 @@ function broadcastStep(sessionRow, activityRow) {
     session: sessionJson(sessionRow, activityRow),
     step: stepMeta(step),
     items: stepItems(definition, step),
+    audioPolicy: audioPolicyOf(sessionRow),
   });
-  publish(teacherChannel(sessionRow.id), { type: 'session', at: now(), session: sessionJson(sessionRow, activityRow), stats: statsFor(sessionRow, activityRow) });
+  publish(teacherChannel(sessionRow.id), {
+    type: 'session',
+    at: now(),
+    session: sessionJson(sessionRow, activityRow),
+    stats: statsFor(sessionRow, activityRow),
+    previewItems: sessionRow.status === 'live' && step ? stepItems(definition, step) : [],
+  });
 }
 
 function broadcastStats(sessionRow, activityRow) {
@@ -218,12 +247,17 @@ function requireOwnedSession(req, code) {
 function studentPayload(participantRow, sessionRow, activityRow) {
   const definition = definitionFromRow(activityRow);
   const step = currentStep(sessionRow);
+  const plays = all('SELECT item_id, plays FROM live_audio_plays WHERE participant_id = ?', participantRow.id);
+  const myPlays = {};
+  for (const row of plays) myPlays[row.item_id] = Number(row.plays) || 0;
   return {
     participant: participantJson(participantRow),
     session: sessionJson(sessionRow, activityRow),
     step: stepMeta(step),
     items: sessionRow.status === 'live' && step ? stepItems(definition, step) : [],
     responses: liveResponsesFor(participantRow.id),
+    audioPolicy: audioPolicyOf(sessionRow),
+    myPlays,
   };
 }
 
@@ -355,6 +389,9 @@ export function register(router) {
     if (!step || !step.itemIds.includes(String(params.itemId))) {
       throw conflict('item_locked', 'This task is not on the current page');
     }
+    if (stepExpired(session)) {
+      throw new HttpError(409, 'step_time_up', 'The timer for this page has expired');
+    }
     const definition = definitionFromRow(activity);
     const rawItem = definition.items.find((item) => item.id === String(params.itemId));
     if (!rawItem) throw notFound('item_not_found');
@@ -435,9 +472,10 @@ export function register(router) {
     const definition = definitionFromRow(activity);
     json(res, 200, {
       session: sessionJson(session, activity),
-      steps: stepsOf(session).map((step, index) => ({ id: step.id, title: step.title, index, itemCount: step.itemIds.length })),
+      steps: stepsOf(session).map((step, index) => ({ id: step.id, title: step.title, index, itemCount: step.itemIds.length, layout: step.layout || 'auto' })),
       stats: statsFor(session, activity),
       players: statsFor(session, activity).participants,
+      previewItems: session.status === 'live' && currentStep(session) ? stepItems(definition, currentStep(session)) : [],
       definition: { title: definition.title, itemCount: definition.items.length, maxScore: activityStats(definition).maxScore },
     });
   });
@@ -449,8 +487,9 @@ export function register(router) {
       type: 'snapshot',
       at: now(),
       session: sessionJson(session, activity),
-      steps: stepsOf(session).map((step, index) => ({ id: step.id, title: step.title, index, itemCount: step.itemIds.length })),
+      steps: stepsOf(session).map((step, index) => ({ id: step.id, title: step.title, index, itemCount: step.itemIds.length, layout: step.layout || 'auto' })),
       stats: statsFor(session, activity),
+      previewItems: session.status === 'live' && currentStep(session) ? stepItems(definitionFromRow(activity), currentStep(session)) : [],
     });
     const unsubscribe = subscribe(teacherChannel(session.id), res);
     const ping = setInterval(() => sseSend(res, { type: 'ping', t: Date.now() }), 25000);
@@ -477,19 +516,31 @@ export function register(router) {
     const action = String(body.action || '');
     const steps = stepsOf(session);
     const timestamp = now();
+    // Optional per-step timer (minutes) for start/next.
+    let expiresAt = null;
+    if (body.timerMinutes !== undefined && body.timerMinutes !== null && body.timerMinutes !== '') {
+      const minutes = Number(body.timerMinutes);
+      if (!Number.isFinite(minutes) || minutes <= 0 || minutes > 600) {
+        throw badRequest('invalid_timer', 'timerMinutes must be a number between 0 and 600');
+      }
+      expiresAt = new Date(Date.now() + Math.round(minutes * 60000)).toISOString();
+    }
 
     if (action === 'start') {
-      run("UPDATE live_sessions SET status = 'live', current_step = 0, updated_at = ? WHERE id = ?", timestamp, session.id);
+      run("UPDATE live_sessions SET status = 'live', current_step = 0, step_expires_at = ?, updated_at = ? WHERE id = ?", expiresAt, timestamp, session.id);
     } else if (action === 'next' || action === 'prev') {
       if (session.status !== 'live') throw conflict('not_live', 'Start the session first');
       const delta = action === 'next' ? 1 : -1;
       const next = Math.min(Math.max(Number(session.current_step) + delta, 0), Math.max(steps.length - 1, 0));
-      run('UPDATE live_sessions SET current_step = ?, updated_at = ? WHERE id = ?', next, timestamp, session.id);
+      // going back clears the timer; going forward uses the new deadline (null = no timer)
+      const deadline = action === 'next' ? expiresAt : null;
+      run('UPDATE live_sessions SET current_step = ?, step_expires_at = ?, updated_at = ? WHERE id = ?', next, deadline, timestamp, session.id);
     } else if (action === 'restart') {
       tx(() => {
         run('DELETE FROM live_responses WHERE session_id = ?', session.id);
+        run('DELETE FROM live_audio_plays WHERE session_id = ?', session.id);
         run("UPDATE live_participants SET score = 0, status = 'in_progress', submitted_at = NULL WHERE session_id = ?", session.id);
-        run("UPDATE live_sessions SET status = 'live', current_step = 0, updated_at = ? WHERE id = ?", timestamp, session.id);
+        run("UPDATE live_sessions SET status = 'live', current_step = 0, step_expires_at = ?, updated_at = ? WHERE id = ?", expiresAt, timestamp, session.id);
       });
     } else if (action === 'end') {
       run("UPDATE live_sessions SET status = 'done', updated_at = ? WHERE id = ?", timestamp, session.id);
@@ -521,6 +572,87 @@ export function register(router) {
     const itemId = body.itemId ? String(body.itemId) : null;
     publish(studentChannel(session.id), { type: 'audio', action, itemId, at: Date.now() });
     json(res, 200, { broadcast: true, action, itemId });
+  });
+
+  // -------------------------------------------------------------------------
+  // Teacher: per-step timer (set / clear for the current page)
+  // -------------------------------------------------------------------------
+  router.post('/api/live/:code/timer', async (req, res, params) => {
+    assertSameOrigin(req);
+    const { session, activity } = requireOwnedSession(req, params.code);
+    const body = await readJson(req, 16 * 1024);
+    if (session.status !== 'live') throw conflict('not_live', 'Start the session first');
+    let expiresAt = null;
+    if (body.minutes !== null && body.minutes !== undefined && body.minutes !== '') {
+      const minutes = Number(body.minutes);
+      if (!Number.isFinite(minutes) || minutes <= 0 || minutes > 600) {
+        throw badRequest('invalid_timer', 'minutes must be a number between 0 and 600');
+      }
+      expiresAt = new Date(Date.now() + Math.round(minutes * 60000)).toISOString();
+    }
+    run('UPDATE live_sessions SET step_expires_at = ?, updated_at = ? WHERE id = ?', expiresAt, now(), session.id);
+    const fresh = one('SELECT * FROM live_sessions WHERE id = ?', session.id);
+    publish(studentChannel(fresh.id), { type: 'timer', at: now(), expiresAt: fresh.step_expires_at });
+    publish(teacherChannel(fresh.id), { type: 'session', at: now(), session: sessionJson(fresh, activity), stats: statsFor(fresh, activity) });
+    json(res, 200, { session: sessionJson(fresh, activity) });
+  });
+
+  // -------------------------------------------------------------------------
+  // Teacher: audio policy (teacher-only vs broadcast, pupil self-play, replay
+  // limit) — applies to the whole live session.
+  // -------------------------------------------------------------------------
+  router.post('/api/live/:code/audio-policy', async (req, res, params) => {
+    assertSameOrigin(req);
+    const { session, activity } = requireOwnedSession(req, params.code);
+    const body = await readJson(req, 16 * 1024);
+    const current = audioPolicyOf(session);
+    const next = {
+      broadcast: typeof body.broadcast === 'boolean' ? body.broadcast : current.broadcast,
+      pupilPlay: typeof body.pupilPlay === 'boolean' ? body.pupilPlay : current.pupilPlay,
+      maxPlays: body.maxPlays === null || body.maxPlays === undefined
+        ? current.maxPlays
+        : Number.isFinite(Number(body.maxPlays)) && Number(body.maxPlays) > 0
+          ? Math.floor(Number(body.maxPlays))
+          : null,
+    };
+    run('UPDATE live_sessions SET audio_policy = ?, updated_at = ? WHERE id = ?', JSON.stringify(next), now(), session.id);
+    const fresh = one('SELECT * FROM live_sessions WHERE id = ?', session.id);
+    publish(studentChannel(fresh.id), { type: 'audioPolicy', at: now(), policy: next });
+    publish(teacherChannel(fresh.id), { type: 'session', at: now(), session: sessionJson(fresh, activity), stats: statsFor(fresh, activity) });
+    json(res, 200, { session: sessionJson(fresh, activity) });
+  });
+
+  // -------------------------------------------------------------------------
+  // Student: count one audio play (replay limit enforcement)
+  // -------------------------------------------------------------------------
+  router.post('/api/live/participant/audio-play', async (req, res) => {
+    assertSameOrigin(req);
+    const { participant, session, activity } = liveParticipantAuth(req);
+    checkRateLimit(`liveplay:${tokenHash(String(req.headers['x-live-token'] || ''))}`, 60);
+    const body = await readJson(req, 16 * 1024);
+    if (session.status !== 'live') throw conflict('not_live', 'The live session is not running');
+    const policy = audioPolicyOf(session);
+    if (!policy.pupilPlay) throw conflict('audio_disabled', 'The teacher disabled audio playback for students');
+    const step = currentStep(session);
+    const itemId = String(body.itemId || '');
+    if (!step || !step.itemIds.includes(itemId)) throw conflict('item_locked', 'This task is not on the current page');
+    if (stepExpired(session)) throw new HttpError(409, 'step_time_up', 'The timer for this page has expired');
+    const definition = definitionFromRow(activity);
+    const item = definition.items.find((entry) => entry.id === itemId);
+    const hasAudio = item && JSON.stringify(item.media || {}).includes('audio') ||
+      (item && item.media && item.media.type === 'audio');
+    if (!hasAudio) throw badRequest('no_audio', 'This item has no audio');
+
+    const existing = one('SELECT * FROM live_audio_plays WHERE participant_id = ? AND item_id = ?', participant.id, itemId);
+    let plays = 1;
+    if (existing) {
+      plays = (Number(existing.plays) || 0) + 1;
+      run('UPDATE live_audio_plays SET plays = ? WHERE id = ?', plays, existing.id);
+    } else {
+      run('INSERT INTO live_audio_plays (id, session_id, participant_id, item_id, plays) VALUES (?,?,?,?,?)', uid(), session.id, participant.id, itemId, 1);
+    }
+    const allowed = policy.maxPlays === null || plays <= policy.maxPlays;
+    json(res, 200, { plays, maxPlays: policy.maxPlays, allowed });
   });
 
   // -------------------------------------------------------------------------

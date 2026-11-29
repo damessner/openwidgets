@@ -744,6 +744,7 @@ export function stepsForDefinition(definition) {
       id: page.id,
       title: page.title || `Page ${index + 1}`,
       itemIds: page.itemIds.slice(),
+      layout: page.layout || 'auto',
     }));
   }
   return items.map((item, index) => ({

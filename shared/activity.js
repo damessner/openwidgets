@@ -39,9 +39,27 @@ export function normalizePages(rawPages, items) {
       }
     }
     if (itemIds.length === 0) continue; // empty pages are dropped
-    pages.push({ id, title, itemIds });
+    // layout: 'auto' (split when the page has a text block + scoreable items),
+    // 'single' (one column), 'split' (text left / tasks right — iPad landscape)
+    const layout = src.layout === 'split' || src.layout === 'single' ? src.layout : 'auto';
+    pages.push({ id, title, itemIds, layout });
   }
   return pages.length > 0 ? pages : null;
+}
+
+/**
+ * Resolve a page's effective layout: 'split' when the page holds at least one
+ * plain text block and at least one scoreable item (reading exercises), else
+ * 'single'. Explicit page.layout overrides 'auto'.
+ */
+export function resolvePageLayout(page, items) {
+  if (!page) return 'single';
+  if (page.layout === 'split' || page.layout === 'single') return page.layout;
+  const byId = new Map((items || []).map((item) => [item.id, item]));
+  const pageItems = page.itemIds.map((itemId) => byId.get(itemId)).filter(Boolean);
+  const hasText = pageItems.some((item) => item.type === 'text' && !(Number(item.points) > 0));
+  const hasScoreable = pageItems.some((item) => item.type !== 'text' || Number(item.points) > 0);
+  return hasText && hasScoreable ? 'split' : 'single';
 }
 
 /** Page lookup helpers shared by server and client. */
@@ -259,6 +277,9 @@ export function validateActivity(definition) {
           push(`pages[${index}].title`, 'title must be a string');
         } else if (typeof src.title === 'string' && src.title.length > 200) {
           push(`pages[${index}].title`, 'title must be at most 200 characters');
+        }
+        if (src.layout !== undefined && !['auto', 'single', 'split'].includes(src.layout)) {
+          push(`pages[${index}].layout`, 'layout must be "auto", "single" or "split"');
         }
         const ids = Array.isArray(src.itemIds) ? src.itemIds : [];
         if (ids.length === 0) push(`pages[${index}].itemIds`, 'a page needs at least one item');

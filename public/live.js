@@ -8,6 +8,7 @@ import { h, qs, clear, toast, formatNumber, renderRichText } from './lib/dom.js'
 import { get, post, put, errorMessage } from './lib/api.js';
 import { icon } from './lib/icons.js';
 import { mountItem } from './render/index.js';
+import { resolvePageLayout } from '../shared/activity.js';
 
 registerMessages({
   de: {
@@ -34,6 +35,10 @@ registerMessages({
     'live.audio_started': 'Die Lehrkraft spielt gerade das Audio ab',
     'live.submitted': 'Abgegeben — warte auf die nächste Aufgabe.',
     'live.error_title': ' etwas ist schiefgelaufen',
+    'live.audio_disabled': 'Audio ist von der Lehrkraft gesperrt.',
+    'live.audio_limit': 'Du hast das Audio {count}× angehört — das Limit ist erreicht.',
+    'live.time_up': 'Die Zeit für diese Seite ist abgelaufen.',
+    'live.timer_label': 'Verbleibende Zeit',
   },
   en: {
     'live.skip': 'Skip to content',
@@ -59,6 +64,10 @@ registerMessages({
     'live.audio_started': 'Your teacher is playing the audio now',
     'live.submitted': 'Submitted — wait for the next task.',
     'live.error_title': 'Something went wrong',
+    'live.audio_disabled': 'Audio is locked by the teacher.',
+    'live.audio_limit': 'You have played the audio {count}× — the limit is reached.',
+    'live.time_up': 'Time is up for this page.',
+    'live.timer_label': 'Time left',
   },
 });
 
@@ -68,6 +77,7 @@ const app = qs('#app');
 const titleEl = qs('#activity-title');
 const pinChip = qs('#header-pin-chip');
 const saveStatusEl = qs('#save-status');
+const countdownEl = qs('#live-countdown');
 const announcer = qs('#announcer');
 
 const CODE = (window.location.pathname.match(/^\/l\/([A-Za-z0-9]+)/) || [])[1] || '';
@@ -85,7 +95,11 @@ const state = {
   participant: null,
   pendingName: '',
   error: null,
+  audioPolicy: { broadcast: true, pupilPlay: true, maxPlays: null },
+  myPlays: {},
 };
+
+let countdownTimer = null;
 
 const views = new Map();
 const saveTimers = new Map();
@@ -161,6 +175,10 @@ function handleStreamEvent(data) {
     state.step = data.step || null;
     state.items = Array.isArray(data.items) ? data.items : state.items;
     if (data.participant) state.participant = data.participant;
+    if (data.session && data.session.audioPolicy) state.audioPolicy = data.session.audioPolicy;
+    if (data.audioPolicy) state.audioPolicy = data.audioPolicy;
+    if (data.session && data.session.stepExpiresAt !== undefined) startCountdown(data.session.stepExpiresAt);
+    if (data.step && data.step.layout) state.step = { ...state.step, layout: data.step.layout };
     if (Array.isArray(data.responses)) {
       for (const entry of data.responses) {
         if (!entry || !entry.itemId) continue;
@@ -168,18 +186,30 @@ function handleStreamEvent(data) {
         if (entry.result) state.results[entry.itemId] = entry.result;
       }
     }
+    if (Array.isArray(data.myPlays) || (data.myPlays && typeof data.myPlays === 'object')) {
+      state.myPlays = data.myPlays;
+    }
     if (data.type === 'step') {
       // New page released: reset answers of items not on this page, keep own.
       const ids = new Set(state.items.map((item) => item.id));
       for (const key of Object.keys(state.answers)) {
         if (!ids.has(key)) delete state.answers[key];
       }
+      if (data.session && data.session.stepExpiresAt) startCountdown(data.session.stepExpiresAt);
+      else startCountdown(null);
       if (state.step && hadStep !== state.step.id) announce(`${t('live.step_of', { current: String((state.step.index || 0) + 1), total: String(state.session.stepCount || '') })}: ${state.step.title || ''}`);
     }
     state.screen = state.session && state.session.status === 'done' ? 'done' : state.session && state.session.status === 'live' ? 'player' : 'lobby';
     renderScreen();
   } else if (data.type === 'audio') {
+    // Broadcast only plays on student devices when the policy allows it.
+    if (state.audioPolicy.broadcast === false) return;
     handleAudioBroadcast(data);
+  } else if (data.type === 'audioPolicy') {
+    state.audioPolicy = data.policy || state.audioPolicy;
+    applyAudioPolicy();
+  } else if (data.type === 'timer') {
+    startCountdown(data.expiresAt || null);
   } else if (data.type === 'response') {
     if (data.participantId && state.participant && data.participantId === state.participant.id && data.itemId) {
       state.results[data.itemId] = data.result;
@@ -208,6 +238,93 @@ function handleAudioBroadcast(data) {
     toast(t('live.audio_started'), 'info');
     announce(t('live.audio_started'));
   }
+}
+
+// ---------------------------------------------------------------------------
+// Audio policy (teacher-only vs broadcast, pupil self-play, replay limit)
+// ---------------------------------------------------------------------------
+
+function applyAudioPolicy() {
+  const policy = state.audioPolicy || { broadcast: true, pupilPlay: true, maxPlays: null };
+  for (const audio of app.querySelectorAll('audio')) {
+    if (!policy.pupilPlay) {
+      audio.controls = false;
+      audio.setAttribute('controlsList', 'nodownload noplaybackrate');
+      audio.addEventListener('play', (event) => {
+        event.preventDefault();
+        audio.pause();
+        toast(t('live.audio_disabled'), 'warning');
+      });
+    }
+  }
+}
+
+/** Count one self-initiated play against the server-side replay limit. */
+async function countAudioPlay(audioEl, itemId) {
+  const policy = state.audioPolicy || {};
+  if (policy.pupilPlay === false) {
+    audioEl.pause();
+    toast(t('live.audio_disabled'), 'warning');
+    return;
+  }
+  const local = (state.myPlays[itemId] || 0) + 1;
+  state.myPlays[itemId] = local;
+  if (policy.maxPlays !== null && policy.maxPlays !== undefined && local > policy.maxPlays) {
+    audioEl.pause();
+    audioEl.currentTime = 0;
+    toast(t('live.audio_limit', { count: String(policy.maxPlays) }), 'warning');
+    return;
+  }
+  try {
+    const data = await post('/api/live/participant/audio-play', { itemId }, { headers: tokenHeaders() });
+    if (data && data.allowed === false) {
+      audioEl.pause();
+      audioEl.currentTime = 0;
+      toast(t('live.audio_limit', { count: String(data.maxPlays) }), 'warning');
+    }
+  } catch {
+    /* offline — local count still applies */
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Per-page timer countdown
+// ---------------------------------------------------------------------------
+
+function startCountdown(expiresAt) {
+  if (countdownTimer) {
+    clearInterval(countdownTimer);
+    countdownTimer = null;
+  }
+  if (!expiresAt || !countdownEl) {
+    if (countdownEl) countdownEl.hidden = true;
+    return;
+  }
+  const deadline = Date.parse(expiresAt);
+  if (!Number.isFinite(deadline)) {
+    countdownEl.hidden = true;
+    return;
+  }
+  const tick = () => {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) {
+      countdownEl.hidden = false;
+      countdownEl.textContent = `⏱ 0:00`;
+      if (countdownTimer) clearInterval(countdownTimer);
+      countdownTimer = null;
+      toast(t('live.time_up'), 'warning');
+      announce(t('live.time_up'));
+      return;
+    }
+    countdownEl.hidden = false;
+    const totalSec = Math.ceil(remaining / 1000);
+    const m = Math.floor(totalSec / 60);
+    const s = String(totalSec % 60).padStart(2, '0');
+    countdownEl.textContent = `⏱ ${m}:${s}`;
+    countdownEl.title = t('live.timer_label');
+  };
+  tick();
+  countdownTimer = setInterval(tick, 1000);
 }
 
 // ---------------------------------------------------------------------------
@@ -291,6 +408,8 @@ function renderScreen() {
       break;
     case 'player':
       app.appendChild(buildPlayerScreen());
+      applyAudioPolicy();
+      attachPlayCounters();
       break;
     case 'done':
       app.appendChild(buildDoneScreen());
@@ -365,6 +484,20 @@ function buildLobbyScreen() {
   return wrap;
 }
 
+/** Attach play counters to every audio element of the current step. */
+function attachPlayCounters() {
+  const policy = state.audioPolicy || {};
+  app.querySelectorAll('audio').forEach((audio) => {
+    if (audio.dataset.playCounted) return;
+    audio.dataset.playCounted = '1';
+    audio.addEventListener('play', () => {
+      const section = audio.closest('[data-item-id]');
+      const itemId = section ? section.dataset.itemId : null;
+      if (itemId && policy.pupilPlay !== false) countAudioPlay(audio, itemId);
+    });
+  });
+}
+
 function buildPlayerScreen() {
   const wrap = h('div.student-player');
   const session = state.session || {};
@@ -393,6 +526,35 @@ function buildPlayerScreen() {
 
   if (!state.items.length) {
     wrap.appendChild(h('div.card.empty', h('p.empty-title', { text: t('live.waiting_step') })));
+    return wrap;
+  }
+
+  // Split layout (reading pages): text left, tasks right — two columns on
+  // landscape tablets, stacked on portrait/phones.
+  const layout = resolvePageLayout({ layout: (step && step.layout) || 'auto', itemIds: state.items.map((i) => i.id) }, state.items);
+  if (layout === 'split') {
+    const texts = state.items.filter((item) => item.type === 'text' && !(Number(item.points) > 0));
+    const tasks = state.items.filter((item) => !(item.type === 'text' && !(Number(item.points) > 0)));
+    const grid = h('div.split-page');
+    const left = h('div.split-left');
+    const leftList = h('ul.student-items.compact');
+    texts.forEach((item, index) => {
+      const li = h('li');
+      li.appendChild(createItemCard(item, index));
+      leftList.appendChild(li);
+    });
+    left.appendChild(leftList);
+    const right = h('div.split-right');
+    const rightList = h('ul.student-items.compact');
+    tasks.forEach((item, index) => {
+      const li = h('li');
+      li.appendChild(createItemCard(item, index));
+      rightList.appendChild(li);
+    });
+    right.appendChild(rightList);
+    grid.appendChild(left);
+    grid.appendChild(right);
+    wrap.appendChild(grid);
     return wrap;
   }
 
@@ -489,6 +651,9 @@ function applyJoinPayload(data) {
   state.step = data.step || null;
   state.items = Array.isArray(data.items) ? data.items : [];
   state.participant = data.participant || null;
+  if (data.session && data.session.audioPolicy) state.audioPolicy = data.session.audioPolicy;
+  if (data.audioPolicy) state.audioPolicy = data.audioPolicy;
+  if (data.myPlays && typeof data.myPlays === 'object') state.myPlays = data.myPlays;
   if (Array.isArray(data.responses)) {
     for (const entry of data.responses) {
       if (!entry || !entry.itemId) continue;
@@ -496,6 +661,7 @@ function applyJoinPayload(data) {
       if (entry.result) state.results[entry.itemId] = entry.result;
     }
   }
+  if (data.session && data.session.stepExpiresAt) startCountdown(data.session.stepExpiresAt);
   state.screen = state.session && state.session.status === 'done' ? 'done' : state.session && state.session.status === 'live' ? 'player' : 'lobby';
 }
 

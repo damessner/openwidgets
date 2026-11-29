@@ -56,6 +56,14 @@ test('pages: normalize + validate cover-all-items rule', () => {
   const sanitized = activity.sanitizeActivity(def);
   assert.equal(sanitized.pages.length, 2);
   assert.equal(sanitized.items.find((i) => i.id === 'i2').config.choices[0].correct, undefined);
+
+  // layout: auto → split when page has text block + scoreable item
+  assert.equal(activity.resolvePageLayout({ layout: 'auto', itemIds: ['i1', 'i2'] }, def.items), 'split');
+  assert.equal(activity.resolvePageLayout({ layout: 'auto', itemIds: ['i2', 'i3'] }, def.items), 'single');
+  assert.equal(activity.resolvePageLayout({ layout: 'split', itemIds: ['i2'] }, def.items), 'split');
+  assert.equal(activity.resolvePageLayout({ layout: 'single', itemIds: ['i1', 'i2'] }, def.items), 'single');
+  const badLayout = activity.validateActivity({ items, pages: [{ id: 'p1', itemIds: ['i1', 'i2', 'i3'], layout: 'weird' }] });
+  assert.equal(badLayout.ok, false);
 });
 
 test('pages: helpers currentPageIndex / isPageUnlocked / stepsForDefinition', async () => {
@@ -201,7 +209,7 @@ async function createPagedActivity() {
       { id: 'pg2', title: 'Page two', itemIds: ['intro2', 'q3'] },
     ],
     items: [
-      { id: 'intro1', type: 'text', points: 0, stem: '', config: { text: 'Read this.' } },
+      { id: 'intro1', type: 'text', points: 0, stem: '', media: { type: 'audio', assetId: 'asset-tom' }, config: { text: 'Read this.' } },
       { id: 'q1', type: 'multiple_choice', points: 1, stem: '1+1?', config: { multi: false, shuffle: false, partialCredit: true, choices: [{ id: 'c1', text: '2', correct: true }, { id: 'c2', text: '3' }] } },
       { id: 'q2', type: 'short_answer', points: 1, stem: 'Capital of France?', config: { accepted: ['Paris'] } },
       { id: 'intro2', type: 'text', points: 0, stem: '', config: { text: 'More text.' } },
@@ -434,4 +442,73 @@ test('live: teacher SSE stream receives stats events', async () => {
 
   await reader.cancel();
   await stream.body.cancel().catch(() => {});
+});
+
+test('live: per-step timer + audio policy + replay limit', async () => {
+  const create = await teacher.post(`/api/assignments/${lastAssignmentId}/live`, {});
+  const code = create.json.session.code;
+
+  // start with a timer of 30 min → deadline set
+  const start = await teacher.post(`/api/live/${code}/control`, { action: 'start', timerMinutes: 30 });
+  assert.equal(start.status, 200);
+  assert.ok(start.json.session.stepExpiresAt, 'stepExpiresAt set');
+
+  // timer endpoint: set + clear
+  const setT = await teacher.post(`/api/live/${code}/timer`, { minutes: 5 });
+  assert.equal(setT.status, 200);
+  assert.ok(setT.json.session.stepExpiresAt);
+  const clearT = await teacher.post(`/api/live/${code}/timer`, { minutes: null });
+  assert.equal(clearT.json.session.stepExpiresAt, null);
+
+  // force the deadline into the past → responses rejected with step_time_up
+  const { DatabaseSync } = await import('node:sqlite');
+  const db = new DatabaseSync(path.join(dataDir, 'openwidgets.db'));
+  db.prepare("UPDATE live_sessions SET step_expires_at = '2000-01-01T00:00:00.000Z' WHERE code = ?").run(code);
+  db.close();
+  const join = await teacher.post('/api/live/join', { code, name: 'Timer Kid' });
+  const token = join.json.token;
+  const expiredSave = await teacher.put('/api/live/participant/responses/q1', { response: { selected: ['c1'] } }, { liveToken: token });
+  assert.equal(expiredSave.status, 409);
+  assert.equal(expiredSave.json.error.code, 'step_time_up');
+  // restore a future deadline
+  const db2 = new DatabaseSync(path.join(dataDir, 'openwidgets.db'));
+  db2.prepare("UPDATE live_sessions SET step_expires_at = ? WHERE code = ?").run(new Date(Date.now() + 600000).toISOString(), code);
+  db2.close();
+
+  // audio policy: disable pupil self-play → audio-play rejected
+  const pol1 = await teacher.post(`/api/live/${code}/audio-policy`, { broadcast: false, pupilPlay: false, maxPlays: 2 });
+  assert.equal(pol1.status, 200);
+  assert.equal(pol1.json.session.audioPolicy.broadcast, false);
+  assert.equal(pol1.json.session.audioPolicy.pupilPlay, false);
+  assert.equal(pol1.json.session.audioPolicy.maxPlays, 2);
+  // q1 has no audio in this fixture → no_audio; use an item check instead:
+  const playBlocked = await teacher.post('/api/live/participant/audio-play', { itemId: 'q1' }, { liveToken: token });
+  assert.equal(playBlocked.status, 409);
+  assert.equal(playBlocked.json.error.code, 'audio_disabled');
+
+  // enable self-play with maxPlays=2 → intro1 (has audio) counts plays, 3rd rejected
+  const pol2 = await teacher.post(`/api/live/${code}/audio-policy`, { pupilPlay: true, maxPlays: 2 });
+  assert.equal(pol2.json.session.audioPolicy.pupilPlay, true);
+  const p1 = await teacher.post('/api/live/participant/audio-play', { itemId: 'intro1' }, { liveToken: token });
+  assert.equal(p1.status, 200);
+  assert.equal(p1.json.allowed, true);
+  assert.equal(p1.json.plays, 1);
+  const p2 = await teacher.post('/api/live/participant/audio-play', { itemId: 'intro1' }, { liveToken: token });
+  assert.equal(p2.json.allowed, true);
+  const p3 = await teacher.post('/api/live/participant/audio-play', { itemId: 'intro1' }, { liveToken: token });
+  assert.equal(p3.json.plays, 3);
+  assert.equal(p3.json.allowed, false);
+  // item without audio → 400
+  const playNoAudio = await teacher.post('/api/live/participant/audio-play', { itemId: 'q1' }, { liveToken: token });
+  assert.equal(playNoAudio.status, 400);
+
+  // next with timerMinutes → deadline set again; step meta carries layout
+  const next = await teacher.post(`/api/live/${code}/control`, { action: 'next', timerMinutes: 10 });
+  assert.equal(next.status, 200);
+  assert.ok(next.json.session.stepExpiresAt);
+  assert.equal(next.json.step.id, 'pg2');
+  assert.equal(next.json.step.layout, 'auto');
+
+  const end = await teacher.post(`/api/live/${code}/control`, { action: 'end' });
+  assert.equal(end.status, 200);
 });

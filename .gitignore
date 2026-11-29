@@ -25,3 +25,7 @@ MORE1/
 
 # local-only: Stitch design export + AI handbook (not for the public repo)
 stitch_openwidgets_design_system/
+
+# local-only: Vibe agent skills (not for the public repo)
+.agents/
+
