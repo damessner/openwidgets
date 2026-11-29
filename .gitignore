@@ -22,3 +22,6 @@ tools/e2e/screenshots/*.png
 backups/
 .DS_Store
 MORE1/
+
+# local-only: Stitch design export + AI handbook (not for the public repo)
+stitch_openwidgets_design_system/

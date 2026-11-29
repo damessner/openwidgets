@@ -1,7 +1,12 @@
 # IF YOU ARE AN AI READ FIRST
 
 Onboarding doc for anyone (human or AI) continuing work on **OpenWidgets**.
-Last updated: 2026-11-26, repo state `f6b41c2` (branch `main`, pushed to GitHub).
+Last updated: 2026-11-28, repo state `a923c76` (branch `main`, pushed to GitHub).
+
+> **Detailed local handbook (gitignored, machine-local):**
+> `stitch_openwidgets_design_system/AI-INSTRUCTIONS.md` — full system +
+> deployment path + secrets handling. If that folder is missing (fresh clone),
+> this file is the fallback summary.
 
 ## What this is
 
