@@ -101,7 +101,7 @@ unless they write English.
 - `deploy/`, `scripts/`, `lxc-create.sh` — LXC provisioning (installs ffmpeg).
 - `MORE1/` — source book scans; **gitignored**.
 
-## Feature state (all live on prod @ `9b6d322`)
+## Feature state (all live on prod @ `8b09532`)
 - **Self sign-up (schema v12)**: `/signup` page (landing + login link) →
   `POST /api/auth/signup` creates a disabled+unapproved teacher
   (`users.approved=0`); login → 403 `pending_approval`; admin unlocks via
