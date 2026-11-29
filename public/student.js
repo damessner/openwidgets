@@ -48,7 +48,7 @@ import {
 import { icon } from './lib/icons.js';
 import { mountItem, getRenderer } from './render/index.js';
 import { hashString } from '../shared/util.js';
-import { currentPageIndex as computeCurrentPageIndex, resolvePageLayout } from '../shared/activity.js';
+import { currentPageIndex as computeCurrentPageIndex, resolvePageLayout, itemHasAudio } from '../shared/activity.js';
 
 // ---------------------------------------------------------------------------
 // i18n (DE first, EN second; keys are namespaced student.*)
@@ -574,6 +574,18 @@ async function submitPage() {
     );
     state.pageResults = Array.isArray(data.pageResults) ? data.pageResults : state.pageResults;
     state.pageBanner = { ...data, pageTitle: page.title || '' };
+    // per-item results → mark each task of the page correct/wrong in place
+    if (Array.isArray(data.items)) {
+      for (const entry of data.items) {
+        if (!entry || !entry.itemId) continue;
+        state.results[entry.itemId] = {
+          ...(state.results[entry.itemId] || {}),
+          correct: !!entry.correct,
+          autoScore: entry.autoScore,
+          maxScore: entry.maxScore,
+        };
+      }
+    }
     if (data.passed) {
       state.currentPageIndex = computeCurrentPageIndex(state.pages, state.pageResults);
     }
@@ -2043,13 +2055,25 @@ function buildWorksheetScreen() {
     if (state.pageBanner) wrap.appendChild(buildPageBanner());
   }
   wrap.appendChild(buildTaskNav());
+  // Audios always on top of the worksheet — never next to the questions.
+  const audioItems = items.filter(itemHasAudio);
+  const restItems = items.filter((item) => !itemHasAudio(item));
+  if (audioItems.length) {
+    const strip = h('div.audio-strip');
+    audioItems.forEach((item, index) => {
+      const li = h('li');
+      li.appendChild(createItemCard(item, index));
+      strip.appendChild(li);
+    });
+    wrap.appendChild(strip);
+  }
   // Split layout for reading pages (text left, tasks right; iPad landscape).
   const page = paged ? currentPage() : null;
-  const layout = page ? resolvePageLayout(page, state.items) : 'single';
+  const layout = page ? resolvePageLayout(page, items) : 'single';
   if (layout === 'split') {
     const isTextBlock = (item) => item.type === 'text' && !(Number(item.points) > 0);
-    const texts = items.filter(isTextBlock);
-    const tasks = items.filter((item) => !isTextBlock(item));
+    const texts = restItems.filter(isTextBlock);
+    const tasks = restItems.filter((item) => !isTextBlock(item));
     const grid = h('div.split-page');
     const left = h('div.split-left');
     const leftList = h('ul.student-items.compact');
@@ -2072,7 +2096,7 @@ function buildWorksheetScreen() {
     wrap.appendChild(grid);
   } else {
     const list = h('ul.student-items.compact');
-    items.forEach((item, index) => {
+    restItems.forEach((item, index) => {
       const li = h('li');
       li.appendChild(createItemCard(item, index));
       list.appendChild(li);
@@ -2115,6 +2139,12 @@ function buildPageBanner() {
   box.appendChild(
     h('p.mb-1', { text: t('student.page_result', { correct: formatNumber(banner.correct), total: formatNumber(banner.total), percent: formatNumber(Math.round(banner.percent)) }) }),
   );
+  // green/red split bar: correct share green, wrong share red
+  const percent = Math.max(0, Math.min(100, Math.round(Number(banner.percent) || 0)));
+  const bar = h('div.student-page-resultbar', { role: 'progressbar', 'aria-valuenow': String(percent), 'aria-valuemin': '0', 'aria-valuemax': '100' });
+  bar.appendChild(h('div.student-page-resultbar-ok', { style: `width: ${percent}%` }));
+  bar.appendChild(h('div.student-page-resultbar-wrong', { style: `width: ${100 - percent}%` }));
+  box.appendChild(bar);
   if (banner.passed) {
     box.appendChild(h('p.small.muted.mb-2', { text: t('student.page_passed') }));
     const continueBtn = h('button.btn.btn-primary', { type: 'button' }, t('student.page_continue'));

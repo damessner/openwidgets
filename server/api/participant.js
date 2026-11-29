@@ -588,6 +588,16 @@ export function register(router) {
     const results = pageResultsFor(participant.id);
     const allPassed = pages.every((entry) => results.some((row) => row.pageId === entry.id && row.passed));
     const nextPageId = pageIndex + 1 < pages.length ? pages[pageIndex + 1].id : null;
+    const itemResults = scoreable.map((item) => {
+      const row = byItem.get(item.id);
+      return {
+        itemId: item.id,
+        answered: !!row,
+        correct: !!(row && row.correct),
+        autoScore: row ? roundScore(row.auto_score) : 0,
+        maxScore: row ? roundScore(row.max_score) : roundScore(item.points),
+      };
+    });
     json(res, 200, {
       pageId: page.id,
       correct,
@@ -600,6 +610,7 @@ export function register(router) {
       nextPageId,
       allPagesDone: allPassed,
       pageResults: results,
+      items: itemResults,
     });
   });
 

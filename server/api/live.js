@@ -21,7 +21,7 @@ import {
   rateLimited,
   readJson,
 } from '../lib/http.js';
-import { activityStats, itemIsScoreable } from '../../shared/activity.js';
+import { activityStats, itemIsScoreable, percentToGrade } from '../../shared/activity.js';
 import { getType, sanitizeItem } from '../../shared/items/index.js';
 import {
   definitionFromRow,
@@ -96,6 +96,20 @@ function stepExpired(sessionRow) {
   return Number.isFinite(ms) && Date.now() > ms;
 }
 
+/** Solution-reveal state: {show: bool, items: {itemId: bool}} — persisted so
+ *  late joiners and the ended session see the same reveal state. */
+function revealOf(sessionRow) {
+  const parsed = parseJson(sessionRow.reveal, null);
+  const src = parsed && typeof parsed === 'object' ? parsed : {};
+  const items = src.items && typeof src.items === 'object' ? src.items : {};
+  return { show: src.show === true, items: { ...items } };
+}
+
+function lastCheckOf(sessionRow) {
+  const parsed = parseJson(sessionRow.last_check, null);
+  return parsed && typeof parsed === 'object' ? parsed : null;
+}
+
 function sessionJson(sessionRow, activityRow) {
   const steps = stepsOf(sessionRow);
   const definition = activityRow ? definitionFromRow(activityRow) : null;
@@ -115,6 +129,7 @@ function sessionJson(sessionRow, activityRow) {
     createdAt: sessionRow.created_at,
     endedAt: sessionRow.status === 'done' ? sessionRow.updated_at : null,
     participantCount: all('SELECT COUNT(*) AS n FROM live_participants WHERE session_id = ?', sessionRow.id)[0].n,
+    reveal: revealOf(sessionRow),
   };
 }
 
@@ -263,6 +278,7 @@ function studentPayload(participantRow, sessionRow, activityRow) {
     items: done ? stepsOf(sessionRow).flatMap((s) => stepItems(definition, s)) : (sessionRow.status === 'live' && step ? stepItems(definition, step) : []),
     responses: liveResponsesFor(participantRow.id),
     audioPolicy: audioPolicyOf(sessionRow),
+    reveal: revealOf(sessionRow),
     myPlays,
   };
 }
@@ -496,6 +512,7 @@ export function register(router) {
       steps: stepsOf(session).map((step, index) => ({ id: step.id, title: step.title, index, itemCount: step.itemIds.length, layout: step.layout || 'auto' })),
       stats: statsFor(session, activity),
       players: statsFor(session, activity).participants,
+      lastCheck: lastCheckOf(session),
       previewItems: session.status === 'live' && currentStep(session) ? stepItems(definition, currentStep(session)) : [],
       definition: { title: definition.title, itemCount: definition.items.length, maxScore: activityStats(definition).maxScore },
     });
@@ -510,6 +527,7 @@ export function register(router) {
       session: sessionJson(session, activity),
       steps: stepsOf(session).map((step, index) => ({ id: step.id, title: step.title, index, itemCount: step.itemIds.length, layout: step.layout || 'auto' })),
       stats: statsFor(session, activity),
+      lastCheck: lastCheckOf(session),
       previewItems: session.status === 'live' && currentStep(session) ? stepItems(definitionFromRow(activity), currentStep(session)) : [],
     });
     const unsubscribe = subscribe(teacherChannel(session.id), res);
@@ -698,6 +716,103 @@ export function register(router) {
         assignmentId: assignment.id,
       })),
     });
+  });
+
+  // -------------------------------------------------------------------------
+  // Teacher: manual check — grade the current step or the whole worksheet,
+  // compute per-participant percent + grade, persist as last_check.
+  // -------------------------------------------------------------------------
+  router.post('/api/live/:code/check', async (req, res, params) => {
+    assertSameOrigin(req);
+    const { session, activity } = requireOwnedSession(req, params.code);
+    const body = await readJson(req, 16 * 1024);
+    const scope = body.scope === 'all' ? 'all' : 'step';
+    const definition = definitionFromRow(activity);
+    const steps = stepsOf(session);
+    const itemIds = scope === 'all'
+      ? steps.flatMap((s) => s.itemIds)
+      : (currentStep(session) ? currentStep(session).itemIds : []);
+    const byId = new Map(definition.items.map((item) => [item.id, item]));
+    const scoreable = itemIds.map((id) => byId.get(id)).filter((item) => item && itemIsScoreable(item));
+
+    const participants = all('SELECT * FROM live_participants WHERE session_id = ? ORDER BY joined_at ASC', session.id);
+    const responses = all('SELECT * FROM live_responses WHERE session_id = ?', session.id);
+    const respByKey = new Map(responses.map((row) => [`${row.participant_id}\u0000${row.item_id}`, row]));
+
+    const perParticipant = participants.map((p) => {
+      let correct = 0;
+      let answered = 0;
+      for (const item of scoreable) {
+        const row = respByKey.get(`${p.id}\u0000${item.id}`);
+        if (row) {
+          answered += 1;
+          if (row.correct) correct += 1;
+        }
+      }
+      const total = scoreable.length;
+      const percent = total > 0 ? roundScore((correct / total) * 100) : 0;
+      return {
+        participantId: p.id,
+        name: p.name,
+        status: p.status,
+        correct,
+        wrong: Math.max(0, total - correct),
+        answered,
+        total,
+        percent,
+        grade: total > 0 ? percentToGrade(percent) : null,
+      };
+    });
+    const items = scoreable.map((item) => {
+      const rows = responses.filter((row) => row.item_id === item.id);
+      const correct = rows.filter((row) => row.correct).length;
+      const wrong = rows.filter((row) => !row.correct).length;
+      return {
+        itemId: item.id,
+        stem: item.stem || '',
+        type: item.type,
+        correct,
+        wrong,
+        open: Math.max(0, participants.length - rows.length),
+        answered: rows.length,
+        total: participants.length,
+      };
+    });
+    const classPercent = perParticipant.length
+      ? roundScore(perParticipant.reduce((sum, p) => sum + p.percent, 0) / perParticipant.length)
+      : 0;
+    const check = {
+      at: now(),
+      scope,
+      stepId: currentStep(session) ? currentStep(session).id : null,
+      classPercent,
+      classGrade: perParticipant.length ? percentToGrade(classPercent) : null,
+      participants: perParticipant,
+      items,
+    };
+    run('UPDATE live_sessions SET last_check = ?, updated_at = ? WHERE id = ?', JSON.stringify(check), now(), session.id);
+    const fresh = one('SELECT * FROM live_sessions WHERE id = ?', session.id);
+    publish(teacherChannel(fresh.id), { type: 'check', at: now(), check });
+    json(res, 200, { check, session: sessionJson(fresh, activity) });
+  });
+
+  // -------------------------------------------------------------------------
+  // Teacher: reveal / hide solutions for students (whole session or one item)
+  // -------------------------------------------------------------------------
+  router.post('/api/live/:code/reveal', async (req, res, params) => {
+    assertSameOrigin(req);
+    const { session, activity } = requireOwnedSession(req, params.code);
+    const body = await readJson(req, 16 * 1024);
+    const reveal = revealOf(session);
+    const show = body.show === true;
+    const itemId = body.itemId ? String(body.itemId) : null;
+    if (itemId) reveal.items[itemId] = show;
+    else reveal.show = show;
+    run('UPDATE live_sessions SET reveal = ?, updated_at = ? WHERE id = ?', JSON.stringify(reveal), now(), session.id);
+    const fresh = one('SELECT * FROM live_sessions WHERE id = ?', session.id);
+    publish(studentChannel(fresh.id), { type: 'reveal', at: now(), show, itemId, reveal: revealOf(fresh) });
+    publish(teacherChannel(fresh.id), { type: 'session', at: now(), session: sessionJson(fresh, activity), stats: statsFor(fresh, activity) });
+    json(res, 200, { session: sessionJson(fresh, activity), reveal: revealOf(fresh) });
   });
 
   // -------------------------------------------------------------------------

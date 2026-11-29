@@ -574,3 +574,66 @@ test('live: session persists after end — read-only rejoin, CSV export, session
   assert.equal(entry.url, `/l/${code}`);
   assert.equal(entry.participantCount, 1);
 });
+
+test('live: manual check (step/all) with percent+grade, reveal state; page submit returns item results', async () => {
+  const create = await teacher.post(`/api/assignments/${lastAssignmentId}/live`, {});
+  assert.ok(create.status === 200 || create.status === 201, create.text);
+  const code = create.json.session.code;
+  await teacher.post(`/api/live/${code}/control`, { action: 'start' });
+  const join = await teacher.post('/api/live/join', { code, name: 'CheckKid' });
+  const token = join.json.token;
+  await teacher.put('/api/live/participant/responses/q1', { response: { selected: ['c1'] } }, { liveToken: token });
+
+  // check current step (pg1: q1 + q2 scoreable)
+  const checkStep = await teacher.post(`/api/live/${code}/check`, { scope: 'step' });
+  assert.equal(checkStep.status, 200, checkStep.text);
+  assert.equal(checkStep.json.check.scope, 'step');
+  const p = checkStep.json.check.participants.find((entry) => entry.name === 'CheckKid');
+  assert.equal(p.correct, 1);
+  assert.equal(p.total, 2);
+  assert.equal(p.percent, 50);
+  assert.equal(p.grade, 4); // Austrian scale: >=50 → 4
+  assert.equal(checkStep.json.check.classPercent, 50);
+  assert.equal(checkStep.json.check.items.length, 2);
+
+  // check whole worksheet (q1+q2+q3)
+  const checkAll = await teacher.post(`/api/live/${code}/check`, { scope: 'all' });
+  assert.equal(checkAll.json.check.scope, 'all');
+  assert.equal(checkAll.json.check.participants[0].total, 3);
+  assert.ok(checkAll.json.check.participants[0].percent < 50);
+  assert.equal(checkAll.json.check.participants[0].grade, 5);
+
+  // last_check persisted on teacher payload
+  const tstate = await teacher.get(`/api/live/${code}/teacher`);
+  assert.equal(tstate.json.lastCheck.scope, 'all');
+  assert.equal(tstate.json.lastCheck.participants[0].name, 'CheckKid');
+
+  // reveal solutions → session + participant payload carry it
+  const reveal = await teacher.post(`/api/live/${code}/reveal`, { show: true });
+  assert.equal(reveal.status, 200);
+  assert.equal(reveal.json.reveal.show, true);
+  const me = await teacher.get('/api/live/participant', { liveToken: token });
+  assert.equal(me.json.reveal.show, true);
+  const revealItem = await teacher.post(`/api/live/${code}/reveal`, { show: true, itemId: 'q1' });
+  assert.equal(revealItem.json.reveal.items.q1, true);
+  assert.equal(revealItem.json.reveal.show, true); // global stays
+  const revealOff = await teacher.post(`/api/live/${code}/reveal`, { show: false });
+  assert.equal(revealOff.json.reveal.show, false);
+  assert.equal(revealOff.json.reveal.items.q1, true); // per-item kept
+
+  await teacher.post(`/api/live/${code}/control`, { action: 'end' });
+
+  // page submit (assignment flow) returns per-item results
+  const pj = await teacher.post('/api/join', { code: assignmentCode, name: 'PageKid' });
+  const ptoken = pj.json.participantToken;
+  await teacher.put('/api/participant/responses/q1', { response: { selected: ['c1'] } }, { token: ptoken });
+  const submit = await teacher.post('/api/participant/pages/pg1/submit', {}, { token: ptoken });
+  assert.equal(submit.status, 200, submit.text);
+  assert.ok(Array.isArray(submit.json.items));
+  const q1res = submit.json.items.find((entry) => entry.itemId === 'q1');
+  assert.equal(q1res.correct, true);
+  assert.equal(q1res.answered, true);
+  const q2res = submit.json.items.find((entry) => entry.itemId === 'q2');
+  assert.equal(q2res.correct, false);
+  assert.equal(q2res.answered, false);
+});

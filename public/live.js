@@ -8,7 +8,7 @@ import { h, qs, clear, toast, formatNumber, renderRichText } from './lib/dom.js'
 import { get, post, put, errorMessage } from './lib/api.js';
 import { icon } from './lib/icons.js';
 import { mountItem } from './render/index.js';
-import { resolvePageLayout } from '../shared/activity.js';
+import { resolvePageLayout, itemHasAudio } from '../shared/activity.js';
 
 registerMessages({
   de: {
@@ -100,6 +100,7 @@ const state = {
   pendingName: '',
   error: null,
   audioPolicy: { broadcast: true, pupilPlay: true, maxPlays: null },
+  reveal: { show: false, items: {} },
   myPlays: {},
 };
 
@@ -220,6 +221,10 @@ function handleStreamEvent(data) {
       applyResultToView(data.itemId, data.result);
       updateScoreHeader();
     }
+  } else if (data.type === 'reveal') {
+    // Teacher shows/hides solutions: re-render with showAnswers.
+    state.reveal = data.reveal || { show: !!data.show, items: {} };
+    if (state.screen === 'player' || state.screen === 'done') renderScreen();
   } else if (data.type === 'done') {
     state.session = data.session || state.session;
     state.screen = 'done';
@@ -533,12 +538,25 @@ function buildPlayerScreen() {
     return wrap;
   }
 
+  // Audios always on top of the page — never next to the questions.
+  const audioItems = state.items.filter(itemHasAudio);
+  const restItems = state.items.filter((item) => !itemHasAudio(item));
+  if (audioItems.length) {
+    const strip = h('div.audio-strip');
+    audioItems.forEach((item, index) => {
+      const li = h('li');
+      li.appendChild(createItemCard(item, index));
+      strip.appendChild(li);
+    });
+    wrap.appendChild(strip);
+  }
+
   // Split layout (reading pages): text left, tasks right — two columns on
   // landscape tablets, stacked on portrait/phones.
-  const layout = resolvePageLayout({ layout: (step && step.layout) || 'auto', itemIds: state.items.map((i) => i.id) }, state.items);
+  const layout = resolvePageLayout({ layout: (step && step.layout) || 'auto', itemIds: restItems.map((i) => i.id).concat(audioItems.map((i) => i.id)) }, state.items);
   if (layout === 'split') {
-    const texts = state.items.filter((item) => item.type === 'text' && !(Number(item.points) > 0));
-    const tasks = state.items.filter((item) => !(item.type === 'text' && !(Number(item.points) > 0)));
+    const texts = restItems.filter((item) => item.type === 'text' && !(Number(item.points) > 0));
+    const tasks = restItems.filter((item) => !(item.type === 'text' && !(Number(item.points) > 0)));
     const grid = h('div.split-page');
     const left = h('div.split-left');
     const leftList = h('ul.student-items.compact');
@@ -563,7 +581,7 @@ function buildPlayerScreen() {
   }
 
   const list = h('ul.student-items.compact');
-  state.items.forEach((item, index) => {
+  restItems.forEach((item, index) => {
     const li = h('li');
     li.appendChild(createItemCard(item, index));
     list.appendChild(li);
@@ -591,6 +609,7 @@ function createItemCard(item, index, readOnly = false) {
   section.appendChild(head);
   section.appendChild(content);
 
+  const reveal = state.reveal || { show: false, items: {} };
   const renderer = mountItem(content, {
     item,
     response: state.answers[item.id] === undefined ? null : state.answers[item.id],
@@ -599,6 +618,7 @@ function createItemCard(item, index, readOnly = false) {
     seed: item.id,
     disabled: readOnly,
     result: state.results[item.id] || null,
+    showAnswers: reveal.show === true || reveal.items[item.id] === true,
   });
   views.set(item.id, { item, section, content, renderer });
 
@@ -679,6 +699,8 @@ function applyJoinPayload(data) {
   state.participant = data.participant || null;
   if (data.session && data.session.audioPolicy) state.audioPolicy = data.session.audioPolicy;
   if (data.audioPolicy) state.audioPolicy = data.audioPolicy;
+  if (data.reveal) state.reveal = data.reveal;
+  else if (data.session && data.session.reveal) state.reveal = data.session.reveal;
   if (data.myPlays && typeof data.myPlays === 'object') state.myPlays = data.myPlays;
   if (Array.isArray(data.responses)) {
     for (const entry of data.responses) {

@@ -310,7 +310,7 @@ CREATE INDEX IF NOT EXISTS idx_live_audio_plays_session ON live_audio_plays(sess
 
 export const db = new DatabaseSync(config.dbPath);
 
-const SCHEMA_VERSION = 10;
+const SCHEMA_VERSION = 11;
 
 /**
  * Migration ladder. When the schema changes in v0.2+, append
@@ -538,6 +538,19 @@ const MIGRATIONS = [
         UNIQUE (participant_id, item_id)
       )`);
       db.exec('CREATE INDEX IF NOT EXISTS idx_live_audio_plays_session ON live_audio_plays(session_id, item_id)');
+    },
+  },
+  {
+    version: 11,
+    up() {
+      // Live sessions: teacher-triggered check results + solution reveal state.
+      const cols = db.prepare('PRAGMA table_info(live_sessions)').all().map((col) => col.name);
+      if (!cols.includes('reveal')) {
+        db.exec(`ALTER TABLE live_sessions ADD COLUMN reveal TEXT NOT NULL DEFAULT '{\"show\":false,\"items\":{}}'`);
+      }
+      if (!cols.includes('last_check')) {
+        db.exec('ALTER TABLE live_sessions ADD COLUMN last_check TEXT');
+      }
     },
   },
 ];

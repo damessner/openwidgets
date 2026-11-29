@@ -33,6 +33,7 @@ export async function mount(root, ctx) {
     steps: [],
     stats: { step: null, items: [], participants: [] },
     previewItems: [],
+    lastCheck: null,
   };
 
   const wrapper = h('div.live-view');
@@ -228,6 +229,75 @@ export async function mount(root, ctx) {
     }
     wrapper.appendChild(res);
 
+    // --- manual check: grade current step / whole worksheet + reveal solutions
+    const check = h('div.card.compact.mb-4');
+    check.appendChild(h('h3.card-title', t('teacher.live_check_title')));
+    const revealToggle = h('input', { type: 'checkbox', id: 'live-reveal-all', checked: !!(session.reveal && session.reveal.show) });
+    revealToggle.addEventListener('change', async () => {
+      try {
+        await post(`/api/live/${encodeURIComponent(code)}/reveal`, { show: revealToggle.checked });
+        toast(t('common.saved'), 'info');
+        await load();
+      } catch (error) {
+        toast(errorMessage(error), 'error');
+      }
+    });
+    check.appendChild(
+      h('div.row.wrap.gap-2.items-center.mt-2', [
+        h('button.btn.btn-sm.btn-primary', {
+          type: 'button',
+          onclick: async () => {
+            try {
+              const data = await post(`/api/live/${encodeURIComponent(code)}/check`, { scope: 'step' });
+              state.lastCheck = data.check || null;
+              render();
+              toast(t('teacher.live_checked'), 'info');
+            } catch (error) { toast(errorMessage(error), 'error'); }
+          },
+        }, t('teacher.live_check_step')),
+        h('button.btn.btn-sm.btn-secondary', {
+          type: 'button',
+          onclick: async () => {
+            try {
+              const data = await post(`/api/live/${encodeURIComponent(code)}/check`, { scope: 'all' });
+              state.lastCheck = data.check || null;
+              render();
+              toast(t('teacher.live_checked'), 'info');
+            } catch (error) { toast(errorMessage(error), 'error'); }
+          },
+        }, t('teacher.live_check_all')),
+        h('label.row.gap-1.items-center.small', [revealToggle, h('span', { text: t('teacher.live_reveal') })]),
+      ]),
+    );
+    const lastCheck = state.lastCheck;
+    if (lastCheck) {
+      check.appendChild(h('p.small.muted.mt-2.mb-1', {
+        text: `${t('teacher.live_check_scope_' + (lastCheck.scope === 'all' ? 'all' : 'step'))} · ${t('teacher.live_class_avg')}: ${formatNumber(Math.round(lastCheck.classPercent))}%${lastCheck.classGrade ? ` (${t('teacher.live_grade')} ${lastCheck.classGrade})` : ''}`,
+      }));
+      const table = h('table.table.mt-1', [
+        h('thead', h('tr', [
+          h('th', t('teacher.live_col_name')),
+          h('th', t('teacher.live_col_score')),
+          h('th', '%'),
+          h('th', t('teacher.live_grade')),
+        ])),
+        h('tbody', (lastCheck.participants || []).map((p) => {
+          const pct = Math.round(p.percent);
+          const bar = h('div.live-stat-bar', { style: 'min-width: 90px' });
+          bar.appendChild(h('span.live-stat-seg.live-stat-correct', { style: `width:${pct}%` }));
+          bar.appendChild(h('span.live-stat-seg.live-stat-wrong', { style: `width:${Math.max(0, 100 - pct)}%` }));
+          return h('tr', [
+            h('td', { text: p.name }),
+            h('td', { text: `${formatNumber(p.correct)} / ${formatNumber(p.total)}` }),
+            h('td', [bar, h('span.small.muted.tabular', { text: ` ${pct}%` })]),
+            h('td', { text: p.grade ? String(p.grade) : '—' }),
+          ]);
+        })),
+      ]);
+      check.appendChild(table);
+    }
+    wrapper.appendChild(check);
+
     if (session.status === 'done') {
       // Ended sessions stay reachable: unique URL + exportable results.
       const done = h('div.card.compact.mb-4');
@@ -390,6 +460,7 @@ export async function mount(root, ctx) {
     state.steps = data.steps || [];
     state.stats = data.stats || { items: [], participants: [] };
     state.previewItems = Array.isArray(data.previewItems) ? data.previewItems : [];
+    state.lastCheck = data.lastCheck || null;
     render();
   }
 
@@ -409,6 +480,10 @@ export async function mount(root, ctx) {
         state.steps = data.steps || state.steps;
         state.stats = data.stats || state.stats;
         state.previewItems = Array.isArray(data.previewItems) ? data.previewItems : state.previewItems;
+        state.lastCheck = data.lastCheck || state.lastCheck;
+        render();
+      } else if (data.type === 'check') {
+        state.lastCheck = data.check || state.lastCheck;
         render();
       } else if (data.type === 'stats') {
         state.stats = data.stats || state.stats;

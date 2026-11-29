@@ -168,9 +168,18 @@ unless they write English.
   own result review, unknown name → 409 `session_done`), teacher room shows a
   final-results table + **CSV export** (`GET /api/live/:code/export.csv`), and
   the assignment dashboard lists all live sessions
-  (`GET /api/assignments/:id/live-sessions`). API contract:
-  `docs/CONTRACT.md` §5.10. Tests: `test/live-pages.test.js` (10 tests incl.
-  timer/audio-policy/replay-limit/persistence+export).
+  (`GET /api/assignments/:id/live-sessions`). **Manual check in the live room**:
+  `POST /api/live/:code/check {scope:"step"|"all"}` → per-participant
+  correct/total/percent + grade (Austrian 1–5 via `percentToGrade` in
+  `shared/activity.js`), class average, persisted as `last_check`, SSE `check`;
+  `POST /api/live/:code/reveal {show, itemId?}` → solution reveal, persisted in
+  `live_sessions.reveal`, SSE `reveal` to students (schema v11), shown via
+  `showAnswers` in the item renderers. Page submit returns per-item results
+  (`items:[{itemId,answered,correct,…}]`) → student shows a green/red result bar
+  + per-task marks. **Audios always render in a top strip** (`itemHasAudio`),
+  never next to questions. API contract:
+  `docs/CONTRACT.md` §5.10. Tests: `test/live-pages.test.js` (11 tests incl.
+  timer/audio-policy/replay-limit/persistence+export/check+reveal).
   Prod example: MOCK SA activity EVJMMU (4 pages: Listening 1/2 + Reading 3/4,
   reading pages auto-split).
 

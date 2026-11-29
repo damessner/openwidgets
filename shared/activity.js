@@ -52,6 +52,24 @@ export function normalizePages(rawPages, items) {
  * plain text block and at least one scoreable item (reading exercises), else
  * 'single'. Explicit page.layout overrides 'auto'.
  */
+/** Austrian 1–5 grade from a percent value (null when not computable). */
+export function percentToGrade(percent) {
+  const p = Number(percent);
+  if (!Number.isFinite(p) || p < 0) return null;
+  if (p >= 89) return 1;
+  if (p >= 76) return 2;
+  if (p >= 63) return 3;
+  if (p >= 50) return 4;
+  return 5;
+}
+
+/** True when the item carries an audio media block. */
+export function itemHasAudio(item) {
+  if (!item || !item.media) return false;
+  if (item.media.type === 'audio') return true;
+  return JSON.stringify(item.media).includes('audio');
+}
+
 export function resolvePageLayout(page, items) {
   if (!page) return 'single';
   if (page.layout === 'split' || page.layout === 'single') return page.layout;
