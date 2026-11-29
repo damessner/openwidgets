@@ -879,6 +879,17 @@ function scheduleSave(itemId, delay = SAVE_DEBOUNCE_MS) {
   updateSaveStatus();
 }
 
+/** True when a response carries no actual content (all strings empty). */
+function isEmptyResponse(response) {
+  const walk = (value) => {
+    if (typeof value === 'string') return value.trim() !== '';
+    if (Array.isArray(value)) return value.some(walk);
+    if (value && typeof value === 'object') return Object.values(value).some(walk);
+    return value !== null && value !== undefined && value !== false && value !== 0;
+  };
+  return !walk(response);
+}
+
 function captureAnswer(itemId) {
   const view = views.get(itemId);
   if (!view || !view.renderer) return;
@@ -891,6 +902,9 @@ function captureAnswer(itemId) {
     return;
   }
   if (response === undefined || response === null) return;
+  // Never auto-save an empty response (e.g. untouched text gaps): an empty
+  // row would otherwise count as "answered" in the page-submit pass rule.
+  if (state.answers[itemId] === undefined && isEmptyResponse(response)) return;
   const previous = safeStringify(state.answers[itemId]);
   const next = safeStringify(response);
   if (previous === next) return;

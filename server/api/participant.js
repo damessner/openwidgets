@@ -556,12 +556,29 @@ export function register(router) {
     const rows = all('SELECT * FROM responses WHERE participant_id = ?', participant.id);
     const byItem = new Map(rows.map((row) => [row.item_id, row]));
 
+    // "answered" must mean a real answer: auto-saved empty responses (e.g.
+    // untouched text gaps {gaps:{g1:""}}) must NOT count, otherwise the
+    // "all answered → passed" rule passes pages nobody actually filled in.
+    const responseHasContent = (raw) => {
+      const walk = (value) => {
+        if (typeof value === 'string') return value.trim() !== '';
+        if (Array.isArray(value)) return value.some(walk);
+        if (value && typeof value === 'object') return Object.values(value).some(walk);
+        return value !== null && value !== undefined && value !== false && value !== 0;
+      };
+      try {
+        return walk(JSON.parse(raw));
+      } catch {
+        return String(raw || '').trim() !== '';
+      }
+    };
+
     let correct = 0;
     let answered = 0;
     const total = scoreable.length;
     for (const item of scoreable) {
       const row = byItem.get(item.id);
-      if (row) {
+      if (row && responseHasContent(row.response)) {
         answered += 1;
         if (row.correct) correct += 1;
       }
@@ -592,7 +609,7 @@ export function register(router) {
       const row = byItem.get(item.id);
       return {
         itemId: item.id,
-        answered: !!row,
+        answered: !!(row && responseHasContent(row.response)),
         correct: !!(row && row.correct),
         autoScore: row ? roundScore(row.auto_score) : 0,
         maxScore: row ? roundScore(row.max_score) : roundScore(item.points),

@@ -265,8 +265,8 @@ export function editSchema() {
       kind: 'textarea',
       label: { en: 'Text', de: 'Text' },
       help: {
-        en: 'Rich text: **bold**, *italic*, "- " lists, tables with | a | b | lines, images with ![alt](url) (paste with Ctrl+V), and gaps with <<answer|alternative>> — a text with at least one gap becomes a scoreable fill-in-the-blank.',
-        de: 'Formatierter Text: **fett**, *kursiv*, "- "-Listen, Tabellen mit | a | b |-Zeilen, Bilder mit ![alt](url) (Einfügen mit Strg+V) und Lücken mit <<Antwort|Alternative>> — ein Text mit mindestens einer Lücke wird zur bewertbaren Lückentext-Aufgabe.',
+        en: 'Rich text: **bold**, *italic*, "- " lists, tables with | a | b | lines, images with ![alt](url) (paste with Ctrl+V), and gaps with <<answer##alternative1##alternative2>> (alternatives separated by ##) — a text with at least one gap becomes a scoreable fill-in-the-blank.',
+        de: 'Formatierter Text: **fett**, *kursiv*, "- "-Listen, Tabellen mit | a | b |-Zeilen, Bilder mit ![alt](url) (Einfügen mit Strg+V) und Lücken mit <<Antwort##Alternative1##Alternative2>> (Alternativen mit ## trennen) — ein Text mit mindestens einer Lücke wird zur bewertbaren Lückentext-Aufgabe.',
       },
     },
   ];

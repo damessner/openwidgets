@@ -340,10 +340,23 @@ function startCountdown(expiresAt) {
 // Saving
 // ---------------------------------------------------------------------------
 
+/** True when a response carries no actual content (all strings empty). */
+function isEmptyResponse(response) {
+  const walk = (value) => {
+    if (typeof value === 'string') return value.trim() !== '';
+    if (Array.isArray(value)) return value.some(walk);
+    if (value && typeof value === 'object') return Object.values(value).some(walk);
+    return value !== null && value !== undefined && value !== false && value !== 0;
+  };
+  return !walk(response);
+}
+
 function captureAnswer(itemId) {
   const view = views.get(itemId);
   if (!view || !view.renderer || typeof view.renderer.getResponse !== 'function') return;
   const response = view.renderer.getResponse();
+  // never auto-save empty responses (untouched gaps would count as "answered")
+  if (state.answers[itemId] === undefined && isEmptyResponse(response)) return;
   state.answers[itemId] = response;
   scheduleSave(itemId);
 }

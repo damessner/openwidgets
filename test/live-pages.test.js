@@ -665,3 +665,38 @@ test('text gaps with points=0 accept responses (MOCK-SA bug: "does not accept a 
   assert.ok(item, 'gap item present');
   assert.ok(!JSON.stringify(item.config).includes('email##e-mail'), 'answers masked for student');
 });
+
+test('pages: empty auto-saved gap responses do NOT count as answered and cannot pass a page', async () => {
+  const def = {
+    v: 1, template: 'worksheet', locale: 'en', title: 'EmptyGapPass',
+    settings: { pagesMode: 'sequential', pageMinPercent: 80 },
+    pages: [{ id: 'p1', title: 'P1', itemIds: ['mc', 'gap'] }],
+    items: [
+      { id: 'mc', type: 'multiple_choice', points: 1, stem: '1+1?', config: { multi: false, shuffle: false, choices: [{ id: 'c1', text: '2', correct: true }, { id: 'c2', text: '3' }] } },
+      { id: 'gap', type: 'text', points: 1, stem: 'Fill in.', config: { text: 'It is <<blue>>.' } },
+    ],
+  };
+  const imp = await teacher.post('/api/activities/import', { format: 'openwidgets.activity', formatVersion: 1, activity: def });
+  assert.equal(imp.status, 201, imp.text);
+  const pub = await teacher.post(`/api/activities/${imp.json.activity.id}/publish`, { title: 'EmptyGapPass' });
+  const join = await teacher.post('/api/join', { code: pub.json.assignment.code, name: 'EmptyGap' });
+  const token = join.json.participantToken;
+  // MC answered correctly; gap "answered" with an EMPTY string (auto-save artifact)
+  await teacher.put('/api/participant/responses/mc', { response: { selected: ['c1'] } }, { token });
+  await teacher.put('/api/participant/responses/gap', { response: { gaps: { g1: '' } } }, { token });
+  const submit = await teacher.post('/api/participant/pages/p1/submit', {}, { token });
+  assert.equal(submit.status, 200, submit.text);
+  assert.equal(submit.json.total, 2);
+  assert.equal(submit.json.answered, 1, 'empty gap response must not count as answered');
+  assert.equal(submit.json.correct, 1);
+  assert.equal(submit.json.percent, 50);
+  assert.equal(submit.json.passed, false, 'must not pass via all-answered with an empty answer');
+  const gapRes = submit.json.items.find((i) => i.itemId === 'gap');
+  assert.equal(gapRes.answered, false);
+  // now really fill the gap → passes
+  await teacher.put('/api/participant/responses/gap', { response: { gaps: { g1: 'blue' } } }, { token });
+  const submit2 = await teacher.post('/api/participant/pages/p1/submit', {}, { token });
+  assert.equal(submit2.json.answered, 2);
+  assert.equal(submit2.json.correct, 2);
+  assert.equal(submit2.json.passed, true);
+});

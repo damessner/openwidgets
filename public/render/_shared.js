@@ -8,6 +8,7 @@ import { registerMessages, t, getLocale } from '../lib/i18n.js';
 import { h, clear, renderRichText, fmtScore, formatNumber } from '../lib/dom.js';
 import { icon } from '../lib/icons.js';
 import { clamp, seededShuffle } from '../../shared/util.js';
+import { getType } from '../../shared/items/index.js';
 
 registerMessages({
   de: {
@@ -302,6 +303,12 @@ export function rawAnswerText(item) {
     case 'short_answer': {
       const accepted = Array.isArray(config.accepted) ? config.accepted : [];
       return accepted.map(textOf).filter(Boolean).join(' · ');
+    }
+    case 'text': {
+      // gap solutions: "Lücke 1: answer / alt1 / alt2" per gap
+      const mod = getType('text');
+      if (!mod || typeof mod.answerText !== 'function') return '';
+      return mod.answerText(item).filter(Boolean).join('  ·  ');
     }
     case 'numeric': {
       const answer = numberOrNull(config.answer);
