@@ -507,7 +507,7 @@ test('live: per-step timer + audio policy + replay limit', async () => {
   assert.equal(next.status, 200);
   assert.ok(next.json.session.stepExpiresAt);
   assert.equal(next.json.step.id, 'pg2');
-  assert.equal(next.json.step.layout, 'auto');
+  assert.equal(next.json.step.layout, 'split'); // pg2 = text block + scoreable → auto resolves to split
 
   const end = await teacher.post(`/api/live/${code}/control`, { action: 'end' });
   assert.equal(end.status, 200);

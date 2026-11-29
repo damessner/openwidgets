@@ -634,10 +634,15 @@ export function register(router) {
     const policy = audioPolicyOf(session);
     if (!policy.pupilPlay) throw conflict('audio_disabled', 'The teacher disabled audio playback for students');
     const step = currentStep(session);
-    const itemId = String(body.itemId || '');
+    const definition = definitionFromRow(activity);
+    let itemId = String(body.itemId || '');
+    if (!itemId && step) {
+      // default: first audio-bearing item of the current step
+      const audioItem = step.itemIds.map((id) => definition.items.find((entry) => entry.id === id)).find((entry) => entry && ((entry.media && entry.media.type === 'audio') || JSON.stringify(entry.media || {}).includes('audio')));
+      if (audioItem) itemId = audioItem.id;
+    }
     if (!step || !step.itemIds.includes(itemId)) throw conflict('item_locked', 'This task is not on the current page');
     if (stepExpired(session)) throw new HttpError(409, 'step_time_up', 'The timer for this page has expired');
-    const definition = definitionFromRow(activity);
     const item = definition.items.find((entry) => entry.id === itemId);
     const hasAudio = item && JSON.stringify(item.media || {}).includes('audio') ||
       (item && item.media && item.media.type === 'audio');

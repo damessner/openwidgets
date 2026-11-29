@@ -6,7 +6,7 @@ import { config } from '../config.js';
 import { all, now, one, parseJson, run, shortId } from '../db.js';
 import { forgetPresence, isOnline, publish } from '../lib/events.js';
 import { HttpError, notFound } from '../lib/http.js';
-import { activityStats, itemIsScoreable, normalizeActivity, normalizeSettings, sanitizeActivity } from '../../shared/activity.js';
+import { activityStats, itemIsScoreable, normalizeActivity, normalizeSettings, resolvePageLayout, sanitizeActivity } from '../../shared/activity.js';
 import {
   answerKey as itemAnswerKey,
   answerText as itemAnswerText,
@@ -744,7 +744,7 @@ export function stepsForDefinition(definition) {
       id: page.id,
       title: page.title || `Page ${index + 1}`,
       itemIds: page.itemIds.slice(),
-      layout: page.layout || 'auto',
+      layout: resolvePageLayout(page, items),
     }));
   }
   return items.map((item, index) => ({
