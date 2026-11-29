@@ -1,7 +1,7 @@
 // Item type: text — a rich content block. It supports markdown-lite
 // (**bold**, *italic*, "- " lists), inline images ![alt](/assets/...) and
 // simple tables ("| a | b |" lines), plus inline answer gaps written as
-// <<answer|alternative>>. A text block WITHOUT gaps is non-scoreable content;
+// <<answer##alternative>>. A text block WITHOUT gaps is non-scoreable content;
 // with at least one <<gap>> it becomes a scoreable fill-in-the-blank item
 // (points are split evenly across the gaps).
 import { eqScore, normalizeText } from '../util.js';
@@ -81,14 +81,16 @@ export function parseDialogue(text) {
     .filter((s) => s.text);
 }
 
-/** Parse <<answer|alt>> gaps in order. Returns [{ index, accepted, raw }]. */
+/** Parse <<answer##alt1##alt2>> gaps in order. Alternatives are separated by
+ *  "##" (a single "|" also works for backwards compatibility). Returns
+ *  [{ index, accepted, raw }]. */
 export function parseGaps(text) {
   const gaps = [];
   const re = new RegExp(GAP_RE.source, 'g');
   let match;
   while ((match = re.exec(String(text ?? ''))) !== null) {
     const accepted = String(match[1])
-      .split('|')
+      .split(/##|\|/)
       .map((value) => value.trim())
       .filter(Boolean)
       .slice(0, 20);
@@ -129,7 +131,14 @@ function normalizeConfig(rawConfig) {
 
 export function normalizeItem(item) {
   const src = item && typeof item === 'object' ? item : {};
-  return normalizeBaseItem(src, type, normalizeConfig(src.config), defaultPoints());
+  const normalized = normalizeBaseItem(src, type, normalizeConfig(src.config), defaultPoints());
+  // A text block with <<gaps>> is scoreable even when points was left at 0
+  // (legacy data): default to 1 point per gap so it counts everywhere.
+  const gapCount = parseGaps(normalized.config.text).length;
+  if (gapCount > 0 && !(Number(normalized.points) > 0)) {
+    normalized.points = gapCount;
+  }
+  return normalized;
 }
 
 export function createItem({ id, points } = {}) {

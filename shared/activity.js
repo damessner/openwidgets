@@ -391,8 +391,9 @@ export function activityStats(definition) {
 function isScoreable(module, item) {
   if (!module || !module.meta) return false;
   if (module.meta.scoreable) return true;
-  // text blocks become scoreable when they contain <<gap>> markers
-  if (module.type === 'text' && item && Number(item.points) > 0) {
+  // text blocks become scoreable when they contain <<gap>> markers — even
+  // when points is still 0 (legacy data; normalizeItem defaults 1 pt per gap)
+  if (module.type === 'text' && item) {
     return String((item.config && item.config.text) || '').includes('<<');
   }
   return false;

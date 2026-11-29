@@ -637,3 +637,31 @@ test('live: manual check (step/all) with percent+grade, reveal state; page submi
   assert.equal(q2res.correct, false);
   assert.equal(q2res.answered, false);
 });
+
+test('text gaps with points=0 accept responses (MOCK-SA bug: "does not accept a response")', async () => {
+  const def = {
+    v: 1, template: 'worksheet', locale: 'en', title: 'GapFix',
+    items: [
+      { id: 'g1', type: 'text', points: 0, stem: 'Complete the sentence.', config: { text: "Finn's <<email##e-mail>> address is finn12@free.com." } },
+    ],
+  };
+  const imp = await teacher.post('/api/activities/import', { format: 'openwidgets.activity', formatVersion: 1, activity: def });
+  assert.equal(imp.status, 201, imp.text);
+  const pub = await teacher.post(`/api/activities/${imp.json.activity.id}/publish`, { title: 'GapFix' });
+  assert.equal(pub.status, 201, pub.text);
+  const join = await teacher.post('/api/join', { code: pub.json.assignment.code, name: 'GapKid' });
+  assert.equal(join.status, 200, join.text);
+  const token = join.json.participantToken;
+  // the gap item is scoreable even with points=0 and accepts a response
+  const save = await teacher.put('/api/participant/responses/g1', { response: { gaps: { g1: 'e-mail' } } }, { token });
+  assert.equal(save.status, 200, save.text); // was 400 invalid_response before the fix
+  assert.equal(save.json.result.correct, true); // ## alternative accepted
+  const saveWrong = await teacher.put('/api/participant/responses/g1', { response: { gaps: { g1: 'nope' } } }, { token });
+  assert.equal(saveWrong.json.result.correct, false);
+  // join payload exposes the item with masked answers
+  const me = await teacher.get('/api/participant', { token });
+  const items = (me.json.activity && me.json.activity.items) || me.json.items || [];
+  const item = items.find((i) => i.id === 'g1');
+  assert.ok(item, 'gap item present');
+  assert.ok(!JSON.stringify(item.config).includes('email##e-mail'), 'answers masked for student');
+});

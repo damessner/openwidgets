@@ -545,6 +545,32 @@ test('text: parseGaps finds <<answer|alt>> gaps in order', () => {
   assert.equal(parseGaps('<<a>>'.repeat(60)).length, 60);
 });
 
+test('text: parseGaps supports ## between alternatives (and keeps | working)', () => {
+  assert.deepEqual(parseGaps('Der <<Hund##dog##hound>> bellt.'), [
+    { index: 1, raw: 'Hund##dog##hound', accepted: ['Hund', 'dog', 'hound'] },
+  ]);
+  // mixed separators
+  assert.deepEqual(parseGaps('<<a##b|c>>')[0].accepted, ['a', 'b', 'c']);
+  // scoring accepts any alternative
+  const item = { id: 't1', type: 'text', points: 2, stem: '', config: { text: 'The <<cat##dog>> sleeps.' } };
+  const mod = getType('text');
+  assert.equal(mod.score(item, mod.normalizeResponse(item, { gaps: { g1: 'dog' } })).correct, true);
+  assert.equal(mod.score(item, mod.normalizeResponse(item, { gaps: { g1: 'fish' } })).correct, false);
+});
+
+test('text: gaps make a points=0 text block scoreable (MOCK-SA bug) and default 1 pt per gap', () => {
+  const legacy = { id: 'l1q4', type: 'text', points: 0, stem: 'Complete.', config: { text: "Finn's <<email>> address is finn12@free.com." } };
+  assert.equal(itemIsScoreable(legacy), true);
+  const mod = getType('text');
+  const normalized = mod.normalizeItem(legacy);
+  assert.equal(normalized.points, 1);
+  const scored = mod.score(legacy, mod.normalizeResponse(legacy, { gaps: { g1: 'email' } }));
+  assert.equal(scored.correct, true);
+  assert.equal(scored.maxScore, 1);
+  // plain text without gaps stays non-scoreable
+  assert.equal(itemIsScoreable({ id: 'x', type: 'text', points: 0, config: { text: 'just reading' } }), false);
+});
+
 test('text: maskGaps hides answers but keeps the placeholder', () => {
   const masked = maskGaps(`Das ist das Ende mit <<${SECRET}|x>>.`);
   assert.ok(!masked.includes(SECRET));
@@ -623,7 +649,10 @@ test('text: gaps make the item scoreable and are scored per gap', () => {
     config: { text: '<<eins>> und <<zwei|2>>.' },
   });
   assert.equal(itemIsScoreable(item), true);
-  assert.equal(itemIsScoreable(normalizeItem({ id: 't6', type: 'text', points: 0, config: { text: '<<x>>' } })), false);
+  // points=0 with a gap is scoreable now (legacy MOCK-SA data); normalizeItem defaults 1 pt/gap
+  const t6 = normalizeItem({ id: 't6', type: 'text', points: 0, config: { text: '<<x>>' } });
+  assert.equal(itemIsScoreable(t6), true);
+  assert.equal(t6.points, 1);
   assert.equal(itemIsScoreable(normalizeItem({ id: 't7', type: 'text', points: 2, config: { text: 'kein gap' } })), false);
 
   const response =getType(item.type).normalizeResponse(item, { gaps: { g1: ' Eins ', g2: 'zwei' } });
