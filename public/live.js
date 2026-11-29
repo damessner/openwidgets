@@ -27,7 +27,9 @@ registerMessages({
     'live.step_of': 'Aufgabe {current} von {total}',
     'live.waiting_step': 'Diese Aufgabe ist noch nicht freigeschaltet.',
     'live.done_title': 'Live-Runde beendet',
-    'live.done_hint': 'Danke fürs Mitmachen! Du kannst dieses Fenster schließen.',
+    'live.done_hint': 'Danke fürs Mitmachen! Diese Seite bleibt erreichbar — du kannst später mit deinem Namen dein Ergebnis ansehen.',
+    'live.done_review': 'Dein Ergebnis (alle Seiten)',
+    'live.done_url': 'Link dieser Live-Runde',
     'live.score_label': 'Dein Zwischenergebnis',
     'live.saved': 'Gespeichert',
     'live.saving': 'Speichert …',
@@ -56,7 +58,9 @@ registerMessages({
     'live.step_of': 'Task {current} of {total}',
     'live.waiting_step': 'This task is not released yet.',
     'live.done_title': 'Live session ended',
-    'live.done_hint': 'Thanks for joining! You can close this window.',
+    'live.done_hint': 'Thanks for joining! This page stays reachable — you can come back later with your name to see your result.',
+    'live.done_review': 'Your result (all pages)',
+    'live.done_url': 'Link of this live session',
     'live.score_label': 'Your score so far',
     'live.saved': 'Saved',
     'live.saving': 'Saving …',
@@ -575,7 +579,7 @@ function updateScoreHeader() {
   }
 }
 
-function createItemCard(item, index) {
+function createItemCard(item, index, readOnly = false) {
   const section = h('section.card.student-item', {
     id: `item-${item.id}`,
     tabindex: -1,
@@ -590,13 +594,15 @@ function createItemCard(item, index) {
   const renderer = mountItem(content, {
     item,
     response: state.answers[item.id] === undefined ? null : state.answers[item.id],
-    mode: 'student',
+    mode: readOnly ? 'review' : 'student',
     locale: getLocale(),
     seed: item.id,
-    disabled: false,
+    disabled: readOnly,
     result: state.results[item.id] || null,
   });
   views.set(item.id, { item, section, content, renderer });
+
+  if (readOnly) return section;
 
   const handler = () => captureAnswer(item.id);
   for (const eventName of ['input', 'change', 'click', 'keyup', 'pointerup']) {
@@ -619,15 +625,35 @@ function createItemCard(item, index) {
 }
 
 function buildDoneScreen() {
-  const wrap = h('div.card.student-join');
-  wrap.appendChild(h('h2.student-join-title', { text: t('live.done_title') }));
-  wrap.appendChild(h('p.student-join-hint', { text: t('live.done_hint') }));
+  const wrap = h('div');
+  const card = h('div.card.student-join');
+  card.appendChild(h('h2.student-join-title', { text: t('live.done_title') }));
+  card.appendChild(h('p.student-join-hint', { text: t('live.done_hint') }));
   if (state.participant) {
-    wrap.appendChild(
+    card.appendChild(
       h('p.student-join-hint', {
-        text: `${t('live.score_label')}: ${formatNumber(Math.round(state.participant.score || 0))} / ${formatNumber(Math.round(state.participant.maxScore || 0))}`,
+        text: `${t('live.score_label')}: ${formatNumber(Math.round(state.participant.score || 0))} / ${formatNumber(Math.round(state.participant.maxScore || 0))} — ${state.participant.name || ''}`,
       }),
     );
+  }
+  if (state.session && state.session.url) {
+    card.appendChild(h('p.student-join-hint.small', { text: `${t('live.done_url')}: ${state.session.url}` }));
+  }
+  wrap.appendChild(card);
+
+  // Read-only review of all pages with the participant's own results — the
+  // unique /l/<code> URL stays reachable after the session ended.
+  if (Array.isArray(state.items) && state.items.length) {
+    const review = h('div.student-player.mt-3');
+    review.appendChild(h('h3.card-title', t('live.done_review')));
+    const list = h('ul.student-items.compact');
+    state.items.forEach((item, index) => {
+      const li = h('li');
+      li.appendChild(createItemCard(item, index, true));
+      list.appendChild(li);
+    });
+    review.appendChild(list);
+    wrap.appendChild(review);
   }
   return wrap;
 }

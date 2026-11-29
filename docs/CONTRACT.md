@@ -382,8 +382,8 @@ Entry validation: `term` required (≤200 chars), `translation` ≤200, `alterna
 | Method | Path | Auth | Body | Response |
 | --- | --- | --- | --- | --- |
 | POST | `/api/assignments/:id/live` | teacher (owner) | `{}` | 201 `{session:{code,status:"lobby",step,stepCount,url:"/l/<code>",…}}`; 200 if an active session exists |
-| GET | `/api/live/:code` | public | — | `{session:{…}}` (join screen) |
-| POST | `/api/live/join` | public, rate-limited | `{code, name}` | `{token, resumed, participant, session, step, items[], responses[]}`; name-rejoin like above; 409 `session_done` |
+| GET | `/api/live/:code` | public | — | `{session:{…}}` (join screen); works after `done` too — the unique `/l/<code>` URL stays reachable |
+| POST | `/api/live/join` | public, rate-limited | `{code, name}` | `{token, resumed, participant, session, step, items[], responses[]}`; name-rejoin like above; 409 `session_done` for unknown names after end — a KNOWN name rejoins read-only (`readOnly:true`, all page items + own responses) to view its result |
 | GET | `/api/live/participant` | `X-Live-Token` | — | same payload (resume) |
 | PUT | `/api/live/participant/responses/:itemId` | `X-Live-Token` | `{response}` | 200 `{saved, result, score, maxScore}`; 409 `item_locked` when the item is not on the current step; 409 `step_time_up` when the step timer expired |
 | POST | `/api/live/participant/audio-play` | `X-Live-Token` | `{itemId?}` | `{plays, maxPlays, allowed}`; 409 `audio_disabled`, 400 `no_audio` |
@@ -395,9 +395,13 @@ Entry validation: `term` required (≤200 chars), `translation` ≤200, `alterna
 | POST | `/api/live/:code/timer` | owner | `{minutes}` or `{minutes:null}` | `{session}`; sets/clears `step_expires_at` for the current step; SSE `timer` |
 | POST | `/api/live/:code/audio-policy` | owner | `{broadcast, pupilPlay, maxPlays}` | `{session}`; SSE `audioPolicy` to students |
 | POST | `/api/live/:code/audio` | owner | `{action:"play"\|"pause"\|"replay", itemId?}` | `{broadcast:true}` → student SSE `audio` event |
-| DELETE | `/api/live/:code` | owner | — | 204 |
+| GET | `/api/live/:code/export.csv` | owner | — | `text/csv` attachment `live-<code>-results.csv` (meta header rows + one row per participant: name, status, score, max_score, percent, submitted_at, then 1/0 per scoreable item); works after `end` too |
+| GET | `/api/assignments/:id/live-sessions` | owner | — | `{sessions:[{…sessionJson, assignmentId}]}` — all live sessions of the assignment (active + ended, newest first) |
+| DELETE | `/api/live/:code` | owner | — | 204 (only way to remove an ended session) |
 
-SSE channels are `livet:<sessionId>` (teacher) and `livep:<sessionId>` (students) on the shared in-memory fan-out (`server/lib/events.js`). Teacher UI: `/teacher/live?code=<code>` (QR for `/l/<code>`, controls, timer input, audio-policy card, local preview playback when broadcast is off, per-task green/red/open bars). Student UI: `/l/:code` (`public/live.js`) — locked to the current step, remote audio playback, self-play honoring `pupilPlay`/`maxPlays`, countdown chip, split-page layout per step `layout`.
+`sessionJson` includes `endedAt` (set when status becomes `done`) and `participantCount`. Writes after `done` are rejected (`PUT responses`/`submit`/`audio-play` → 409 `not_live`); the ended session is otherwise persistent and its `/l/<code>` URL keeps working.
+
+SSE channels are `livet:<sessionId>` (teacher) and `livep:<sessionId>` (students) on the shared in-memory fan-out (`server/lib/events.js`). Teacher UI: `/teacher/live?code=<code>` (QR + copyable link for `/l/<code>`, controls, timer input, audio-policy card, local preview playback when broadcast is off, per-task green/red/open bars, CSV export button, final-results table after `end`). The assignment dashboard lists all live sessions (`GET /api/assignments/:id/live-sessions`) with a link back to the room. Student UI: `/l/:code` (`public/live.js`) — locked to the current step, remote audio playback, self-play honoring `pupilPlay`/`maxPlays`, countdown chip, split-page layout per step `layout`; after `end` a known name sees a read-only review of all pages with own results.
 
 ### 5.8 System (Lead)
 - `GET /api/health` → `{status:"ok", version, uptime, db:"ok"}` 200; 503 if DB probe fails.

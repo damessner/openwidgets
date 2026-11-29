@@ -113,6 +113,8 @@ function sessionJson(sessionRow, activityRow) {
     locale: activityRow ? activityRow.locale : 'de',
     url: `/l/${sessionRow.code}`,
     createdAt: sessionRow.created_at,
+    endedAt: sessionRow.status === 'done' ? sessionRow.updated_at : null,
+    participantCount: all('SELECT COUNT(*) AS n FROM live_participants WHERE session_id = ?', sessionRow.id)[0].n,
   };
 }
 
@@ -250,11 +252,15 @@ function studentPayload(participantRow, sessionRow, activityRow) {
   const plays = all('SELECT item_id, plays FROM live_audio_plays WHERE participant_id = ?', participantRow.id);
   const myPlays = {};
   for (const row of plays) myPlays[row.item_id] = Number(row.plays) || 0;
+  const done = sessionRow.status === 'done';
   return {
     participant: participantJson(participantRow),
     session: sessionJson(sessionRow, activityRow),
     step: stepMeta(step),
-    items: sessionRow.status === 'live' && step ? stepItems(definition, step) : [],
+    // after the session ends the URL stays reachable: the participant sees all
+    // pages read-only with their own results (review), not just the last step
+    readOnly: done,
+    items: done ? stepsOf(sessionRow).flatMap((s) => stepItems(definition, s)) : (sessionRow.status === 'live' && step ? stepItems(definition, step) : []),
     responses: liveResponsesFor(participantRow.id),
     audioPolicy: audioPolicyOf(sessionRow),
     myPlays,
@@ -331,9 +337,23 @@ export function register(router) {
 
     const session = findSessionByCode(body.code);
     if (!session) throw notFound('invalid_code');
-    if (session.status === 'done') throw conflict('session_done', 'This live session has ended');
     const activity = sessionActivity(session);
     if (!activity) throw notFound('activity_not_found');
+
+    // After the session ended the URL stays reachable: a known name rejoins
+    // read-only and sees its own result; unknown names are rejected.
+    if (session.status === 'done') {
+      const name = typeof body.name === 'string' ? body.name.trim() : '';
+      const existing = name
+        ? one('SELECT * FROM live_participants WHERE session_id = ? AND lower(name) = lower(?) ORDER BY joined_at DESC LIMIT 1', session.id, name)
+        : null;
+      if (!existing) throw conflict('session_done', 'This live session has ended');
+      const token = newParticipantToken();
+      run('UPDATE live_participants SET token_hash = ?, last_seen_at = ? WHERE id = ?', tokenHash(token), now(), existing.id);
+      const fresh = one('SELECT * FROM live_participants WHERE id = ?', existing.id);
+      json(res, 200, { token, resumed: true, ...studentPayload(fresh, session, activity) });
+      return;
+    }
 
     let name = typeof body.name === 'string' ? body.name.trim() : '';
     if (!name) throw badRequest('name_required', 'Please enter your name');
@@ -445,6 +465,7 @@ export function register(router) {
     assertSameOrigin(req);
     const { participant, session, activity } = liveParticipantAuth(req);
     const body = await readJson(req, 16 * 1024);
+    if (session.status !== 'live') throw conflict('not_live', 'The live session is not running');
     if (participant.status !== 'in_progress') throw conflict('attempt_submitted', 'You have already submitted');
     if (body.confirm !== true) throw badRequest('confirmation_required', 'Submit requires { "confirm": true }');
     run("UPDATE live_participants SET status = 'submitted', submitted_at = ?, last_seen_at = ? WHERE id = ?", now(), now(), participant.id);
@@ -658,6 +679,82 @@ export function register(router) {
     }
     const allowed = policy.maxPlays === null || plays <= policy.maxPlays;
     json(res, 200, { plays, maxPlays: policy.maxPlays, allowed });
+  });
+
+  // -------------------------------------------------------------------------
+  // Teacher: list all live sessions of an assignment (active + ended — the
+  // unique /l/<code> URL stays valid after the session ended)
+  // -------------------------------------------------------------------------
+  router.get('/api/assignments/:id/live-sessions', async (req, res, params) => {
+    requireUser(req);
+    const { assignment, activity } = requireOwnedAssignment(req, params.id);
+    const rows = all(
+      "SELECT * FROM live_sessions WHERE assignment_id = ? ORDER BY created_at DESC",
+      assignment.id,
+    );
+    json(res, 200, {
+      sessions: rows.map((row) => ({
+        ...sessionJson(row, activity),
+        assignmentId: assignment.id,
+      })),
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // Teacher: CSV export of a live session's results (works after 'end' too)
+  // -------------------------------------------------------------------------
+  function csvCell(value) {
+    const text = value === null || value === undefined ? '' : String(value);
+    return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+  }
+
+  router.get('/api/live/:code/export.csv', async (req, res, params) => {
+    const { session, activity } = requireOwnedSession(req, params.code);
+    const definition = definitionFromRow(activity);
+    const steps = stepsOf(session);
+    const byId = new Map(definition.items.map((item) => [item.id, item]));
+    // one column per scoreable item, in step order
+    const itemCols = steps.flatMap((step) => step.itemIds)
+      .map((itemId) => byId.get(itemId))
+      .filter((item) => item && itemIsScoreable(item));
+    const participants = all('SELECT * FROM live_participants WHERE session_id = ? ORDER BY joined_at ASC', session.id);
+    const responses = all('SELECT * FROM live_responses WHERE session_id = ?', session.id);
+    const respByKey = new Map(responses.map((row) => [`${row.participant_id}\u0000${row.item_id}`, row]));
+
+    const lines = [];
+    lines.push([`activity${csvCell('')}`, csvCell(definition.title || activity.title || '')].join(','));
+    lines.push(`session_code,${csvCell(session.code)}`);
+    lines.push(`url,${csvCell(`/l/${session.code}`)}`);
+    lines.push(`status,${csvCell(session.status)}`);
+    lines.push(`created_at,${csvCell(session.created_at)}`);
+    lines.push(`ended_at,${csvCell(session.status === 'done' ? session.updated_at : '')}`);
+    lines.push('');
+    const header = ['participant', 'status', 'score', 'max_score', 'percent', 'submitted_at',
+      ...itemCols.map((item) => `${item.stem || item.type} (${item.id})`)];
+    lines.push(header.map(csvCell).join(','));
+    for (const participant of participants) {
+      const pct = participant.max_score > 0 ? Math.round((Number(participant.score) / Number(participant.max_score)) * 1000) / 10 : '';
+      const cells = [
+        participant.name,
+        participant.status,
+        roundScore(participant.score),
+        roundScore(participant.max_score),
+        pct,
+        participant.submitted_at || '',
+        ...itemCols.map((item) => {
+          const row = respByKey.get(`${participant.id}\u0000${item.id}`);
+          if (!row) return '';
+          return row.correct ? '1' : '0';
+        }),
+      ];
+      lines.push(cells.map(csvCell).join(','));
+    }
+    const csv = '\uFEFF' + lines.join('\r\n') + '\r\n';
+    res.writeHead(200, {
+      'content-type': 'text/csv; charset=utf-8',
+      'content-disposition': `attachment; filename="live-${session.code}-results.csv"`,
+    });
+    res.end(csv);
   });
 
   // -------------------------------------------------------------------------

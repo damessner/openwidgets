@@ -579,6 +579,65 @@ export async function mount(root, ctx) {
       shareHost.appendChild(h('p.small.muted.mt-2.mb-0', t('teacher.due_short', { date: formatDateTime(assignment.dueAt) })));
     }
     wrapper.appendChild(shareHost);
+    renderLiveSessions(wrapper);
+  }
+
+  // --- past + active live sessions (unique /l/<code> URL stays valid) -------
+  async function renderLiveSessions(host) {
+    const card = h('div.card.compact.mb-4');
+    card.appendChild(h('h2.card-title', t('teacher.live_sessions')));
+    const listBox = h('div.mt-2');
+    card.appendChild(listBox);
+    host.appendChild(card);
+    try {
+      const data = await get(`/api/assignments/${encodeURIComponent(assignment.id)}/live-sessions`);
+      if (disposed) return;
+      const sessions = (data && data.sessions) || [];
+      if (!sessions.length) {
+        listBox.appendChild(h('p.small.muted.mb-0', t('teacher.live_sessions_empty')));
+        return;
+      }
+      const table = h('table.table', [
+        h('thead', h('tr', [
+          h('th', t('teacher.live_code')),
+          h('th', t('teacher.live_col_status')),
+          h('th', t('teacher.live_participants_n', { count: '#' })),
+          h('th', t('teacher.live_created')),
+          h('th', ''),
+        ])),
+        h('tbody', sessions.map((s) => h('tr', [
+          h('td', h('span.badge', { text: s.code })),
+          h('td', h('span.badge', { class: s.status === 'done' ? '' : 'badge-primary', text: t(statusKeyFor(s.status)) })),
+          h('td', { text: t('teacher.live_participants_n', { count: formatNumber(s.participantCount || 0) }) }),
+          h('td', { text: s.createdAt ? formatDateTime(s.createdAt) : '—' }),
+          h('td.row.gap-2', [
+            h('a.btn.btn-sm.btn-secondary', { href: `/teacher/live?code=${encodeURIComponent(s.code)}` }, t('teacher.live_open_room')),
+            h('button.btn.btn-sm.btn-ghost', {
+              type: 'button',
+              title: t('teacher.live_copy_student_url'),
+              onclick: async () => {
+                const url = `${window.location.origin}/l/${s.code}`;
+                try {
+                  await navigator.clipboard.writeText(url);
+                  toast(t('teacher.copy_join_link'), 'info');
+                } catch {
+                  toast(t('teacher.copy_manual'), 'warning');
+                }
+              },
+            }, h('span', { html: icon('link', { size: 16 }) })),
+          ]),
+        ]))),
+      ]);
+      listBox.appendChild(table);
+    } catch (error) {
+      if (!disposed) listBox.appendChild(h('p.small.muted.mb-0', errorMessage(error)));
+    }
+  }
+
+  function statusKeyFor(status) {
+    if (status === 'live') return 'teacher.live_status_live';
+    if (status === 'done') return 'teacher.live_status_done';
+    return 'teacher.live_status_lobby';
   }
 
   // --- classes card: add/remove this assignment from classes -----------------

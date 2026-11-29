@@ -75,6 +75,26 @@ export async function mount(root, ctx) {
           renderControlBtn('next', t('teacher.live_next'), 'arrow-right', session.status !== 'live'),
           renderControlBtn('restart', t('teacher.live_restart'), 'restart', false),
           renderControlBtn('end', t('teacher.live_end'), 'stop', session.status === 'done'),
+          (() => {
+            const btn = h('button.btn.btn-sm.btn-secondary', { type: 'button' }, h('span', { html: icon('download', { size: 16 }) }), ` ${t('teacher.live_export_csv')}`);
+            btn.addEventListener('click', async () => {
+              try {
+                const res = await fetch(`/api/live/${encodeURIComponent(code)}/export.csv`, { headers: { accept: 'text/csv' } });
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                const blob = await res.blob();
+                const url = URL.createObjectURL(blob);
+                const a = h('a', { href: url, download: `live-${code}-results.csv` });
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+                setTimeout(() => URL.revokeObjectURL(url), 4000);
+                toast(t('teacher.live_export_ok'), 'info');
+              } catch (error) {
+                toast(errorMessage(error), 'error');
+              }
+            });
+            return btn;
+          })(),
           h('label.row.gap-1.items-center.small.muted.mb-0', { title: t('teacher.live_timer_help') }, [
             h('span', { html: icon('timer', { size: 15 }) }),
             (timerInput = h('input.input.input-sm', {
@@ -209,7 +229,26 @@ export async function mount(root, ctx) {
     wrapper.appendChild(res);
 
     if (session.status === 'done') {
-      wrapper.appendChild(h('p.small.muted', t('teacher.live_session_done')));
+      // Ended sessions stay reachable: unique URL + exportable results.
+      const done = h('div.card.compact.mb-4');
+      done.appendChild(h('h3.card-title', t('teacher.live_final_results')));
+      done.appendChild(h('p.small.muted', t('teacher.live_session_done')));
+      if (stats.participants.length) {
+        const table = h('table.table.mt-2', [
+          h('thead', h('tr', [
+            h('th', t('teacher.live_col_name')),
+            h('th', t('teacher.live_col_status')),
+            h('th', t('teacher.live_col_score')),
+          ])),
+          h('tbody', stats.participants.map((p) => h('tr', [
+            h('td', { text: p.name }),
+            h('td', { text: p.status === 'submitted' ? t('teacher.live_submitted') : t('teacher.live_in_progress') }),
+            h('td', { text: `${formatNumber(Math.round(p.score))} / ${formatNumber(Math.round(p.maxScore))}` }),
+          ]))),
+        ]);
+        done.appendChild(table);
+      }
+      wrapper.appendChild(done);
     }
   }
 

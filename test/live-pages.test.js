@@ -512,3 +512,65 @@ test('live: per-step timer + audio policy + replay limit', async () => {
   const end = await teacher.post(`/api/live/${code}/control`, { action: 'end' });
   assert.equal(end.status, 200);
 });
+
+test('live: session persists after end — read-only rejoin, CSV export, session list', async () => {
+  const create = await teacher.post(`/api/assignments/${lastAssignmentId}/live`, {});
+  assert.ok(create.status === 200 || create.status === 201, create.text);
+  const code = create.json.session.code;
+
+  await teacher.post(`/api/live/${code}/control`, { action: 'start' });
+  const join = await teacher.post('/api/live/join', { code, name: 'Elias' });
+  const token = join.json.token;
+  const save = await teacher.put('/api/live/participant/responses/q1', { response: { selected: ['c1'] } }, { liveToken: token });
+  assert.equal(save.status, 200, save.text);
+
+  const end = await teacher.post(`/api/live/${code}/control`, { action: 'end' });
+  assert.equal(end.json.session.status, 'done');
+  assert.ok(end.json.session.endedAt, 'endedAt present after end');
+
+  // unique URL stays reachable: public info still 200 with status done
+  const info = await teacher.get(`/api/live/${code}`);
+  assert.equal(info.status, 200);
+  assert.equal(info.json.session.status, 'done');
+  assert.equal(info.json.session.url, `/l/${code}`);
+
+  // unknown name after end → 409 session_done
+  const late = await teacher.post('/api/live/join', { code, name: 'Unknown' });
+  assert.equal(late.status, 409);
+  assert.equal(late.json.error.code, 'session_done');
+
+  // known name → read-only rejoin with own responses + all page items
+  const rejoin = await teacher.post('/api/live/join', { code, name: 'Elias' });
+  assert.equal(rejoin.status, 200, rejoin.text);
+  assert.equal(rejoin.json.resumed, true);
+  assert.equal(rejoin.json.readOnly, true);
+  assert.equal(rejoin.json.session.status, 'done');
+  assert.deepEqual(rejoin.json.items.map((i) => i.id).sort(), ['intro1', 'intro2', 'q1', 'q2', 'q3']);
+  assert.equal(rejoin.json.responses.length, 1);
+  assert.equal(rejoin.json.responses[0].result.correct, true);
+
+  // writes after end → 409 not_live
+  const lateSave = await teacher.put('/api/live/participant/responses/q2', { response: { selected: ['c1'] } }, { liveToken: rejoin.json.token });
+  assert.equal(lateSave.status, 409);
+  assert.equal(lateSave.json.error.code, 'not_live');
+
+  // CSV export works after end and contains the participant + item columns
+  const res = await fetch(`${baseUrl}/api/live/${code}/export.csv`, { headers: { cookie: teacher.cookieHeader() } });
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get('content-type') || '', /text\/csv/);
+  assert.match(res.headers.get('content-disposition') || '', /live-.*-results\.csv/);
+  const csv = await res.text();
+  assert.match(csv, /session_code,/);
+  assert.match(csv, new RegExp(`Elias`));
+  assert.match(csv, /participant,status,score,max_score,percent,submitted_at/);
+  assert.ok(csv.includes('q1'), 'item column q1 present');
+
+  // assignment lists the ended session (URL stays visible in the dashboard)
+  const list = await teacher.get(`/api/assignments/${lastAssignmentId}/live-sessions`);
+  assert.equal(list.status, 200, list.text);
+  const entry = list.json.sessions.find((s) => s.code === code);
+  assert.ok(entry, 'session listed');
+  assert.equal(entry.status, 'done');
+  assert.equal(entry.url, `/l/${code}`);
+  assert.equal(entry.participantCount, 1);
+});

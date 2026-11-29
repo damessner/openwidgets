@@ -163,8 +163,14 @@ unless they write English.
   per-task green/red/open bars via SSE). Students join `/l/<code>` by name
   only, are locked to the current step, get `step`/`audio`/`audioPolicy`/`timer`
   events via `/api/live/participant/stream?token=`, countdown chip + split
-  layout per step. API contract: `docs/CONTRACT.md` §5.10. Tests:
-  `test/live-pages.test.js` (9 tests incl. timer/audio-policy/replay-limit).
+  layout per step. **Persistence after "end"**: done sessions are kept; the
+  unique `/l/<code>` URL stays reachable (known name → read-only rejoin with
+  own result review, unknown name → 409 `session_done`), teacher room shows a
+  final-results table + **CSV export** (`GET /api/live/:code/export.csv`), and
+  the assignment dashboard lists all live sessions
+  (`GET /api/assignments/:id/live-sessions`). API contract:
+  `docs/CONTRACT.md` §5.10. Tests: `test/live-pages.test.js` (10 tests incl.
+  timer/audio-policy/replay-limit/persistence+export).
   Prod example: MOCK SA activity EVJMMU (4 pages: Listening 1/2 + Reading 3/4,
   reading pages auto-split).
 
