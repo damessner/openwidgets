@@ -238,6 +238,26 @@ export async function mount(root, ctx) {
     }
   }
 
+  /** Live from the activities table: reuse an existing assignment, publish first if needed. */
+  async function startLiveForActivity(activity) {
+    try {
+      const mine = assignments.filter((entry) => entry.activityId === activity.id);
+      const existing = mine.find((entry) => entry.status === 'open') || mine[0] || null;
+      let assignmentId = existing && existing.id;
+      if (!assignmentId) {
+        const pub = await post(`/api/activities/${encodeURIComponent(activity.id)}/publish`, { title: activity.title });
+        assignmentId = pub && pub.assignment && pub.assignment.id;
+        if (assignmentId) await load({ silent: true });
+      }
+      if (!assignmentId) throw new Error('publish_failed');
+      const data = await post(`/api/assignments/${encodeURIComponent(assignmentId)}/live`, {});
+      const code = data && data.session && data.session.code;
+      if (code) navigate(`/teacher/live?code=${encodeURIComponent(code)}`);
+    } catch (error) {
+      toast(errorMessage(error), 'error');
+    }
+  }
+
   async function copyJoinLink(assignment) {
     const ok = await copyText(joinUrlForCode(assignment.code));
     toast(ok ? t('common.copied') : t('teacher.copy_manual'), ok ? 'success' : 'warning');
@@ -282,6 +302,17 @@ export async function mount(root, ctx) {
       h(
         'td',
         actionRow(
+          h(
+            'button.btn.btn-sm.btn-secondary',
+            {
+              type: 'button',
+              title: t('teacher.live_worksheet'),
+              'aria-label': t('teacher.live_worksheet'),
+              on: { click: () => startLiveForActivity(activity) },
+            },
+            h('span', { html: icon('cast', { size: 15 }) }),
+            h('span', { text: ` ${t('teacher.live_start_short')}` }),
+          ),
           iconButton('edit', t('common.edit'), {
             kind: 'secondary',
             onClick: () => navigate(`/teacher/edit?id=${encodeURIComponent(activity.id)}`),
