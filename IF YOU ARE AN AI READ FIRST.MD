@@ -101,7 +101,7 @@ unless they write English.
 - `deploy/`, `scripts/`, `lxc-create.sh` — LXC provisioning (installs ffmpeg).
 - `MORE1/` — source book scans; **gitignored**.
 
-## Feature state (all live on prod @ `944afaf`)
+## Feature state (all live on prod @ `9b6d322`)
 
 - Classes with courses (Unit 1–3), sequence mode (locked until previous done),
   bonus items (⭐), class statistics, publish → 6-char code `/c/CODE`.
