@@ -101,7 +101,7 @@ unless they write English.
 - `deploy/`, `scripts/`, `lxc-create.sh` — LXC provisioning (installs ffmpeg).
 - `MORE1/` — source book scans; **gitignored**.
 
-## Feature state (all live on prod @ `0235dff`)
+## Feature state (all live on prod @ `3c113ea`)
 - **Text gaps**: syntax `<<answer##alt1##alt2>>` (alternatives separated by
   `##`; single `|` still works). A text block with ≥1 `<<gap>>` is scoreable
   even at points=0 (`normalizeItem` defaults 1 pt/gap) — fixes the MOCK-SA
@@ -109,6 +109,11 @@ unless they write English.
   prod data. Rich text in text blocks: **bold**, *italic*, `- ` lists, tables
   `| a | b |`, images `![alt](url)`; Ctrl+V image in a text field → markdown
   image, anywhere else in the editor → new image_boxes item.
+- **Gap scoring fixes (3c113ea)**: empty auto-saved gap responses
+  (`{gaps:{g1:""}}`) no longer count as "answered" in the page-submit pass
+  rule (server `responseHasContent` + client `captureAnswer` skips empty),
+  and `rawAnswerText` has a `case 'text'` so the grade review shows all
+  possible gap solutions (`Lücke n: answer / alt …`).
 - **Self sign-up (schema v12)**: `/signup` page (landing + login link) →
   `POST /api/auth/signup` creates a disabled+unapproved teacher
   (`users.approved=0`); login → 403 `pending_approval`; admin unlocks via
