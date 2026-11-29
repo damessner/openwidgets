@@ -70,7 +70,7 @@ test.describe('Live Worksheet', () => {
     // Teacher starts → student gets page 1 (intro + q1)
     await page.click('button:has-text("Start")');
     await expect(studentPage.locator('.student-item')).toHaveCount(2, { timeout: 20_000 });
-    await expect(studentPage.locator('text=Seite 1 von 2')).toBeVisible();
+    await expect(studentPage.locator('text=Aufgabe 1 von 2')).toBeVisible();
 
     // Student answers q1 correctly (first choice "Blau" is correct in mcItem)
     const choice = studentPage.locator('.student-item', { hasText: '1+1' }).locator('button, [role="radio"], .item-choice').first();
@@ -86,7 +86,7 @@ test.describe('Live Worksheet', () => {
 
     // Next task → student locked to page 2
     await page.click('button:has-text("Nächste Aufgabe")');
-    await expect(studentPage.locator('text=Seite 2 von 2')).toBeVisible({ timeout: 20_000 });
+    await expect(studentPage.locator('text=Aufgabe 2 von 2')).toBeVisible({ timeout: 20_000 });
     await expect(studentPage.locator('.student-item')).toHaveCount(2);
     await expect(studentPage.locator('text=2+2')).toBeVisible();
 
@@ -127,7 +127,7 @@ test.describe('Live Worksheet', () => {
       headers: { 'Content-Type': 'application/json', 'X-Participant-Token': token },
       body: '{}',
     });
-    expect(fail.ok()).toBeTruthy();
+    expect(fail.ok).toBeTruthy();
     const failJson = await fail.json();
     expect(failJson.passed).toBe(false);
     expect(failJson.percent).toBe(0);
@@ -138,7 +138,7 @@ test.describe('Live Worksheet', () => {
       headers: { 'Content-Type': 'application/json', 'X-Participant-Token': token },
       body: '{}',
     });
-    expect(redo.ok()).toBeTruthy();
+    expect(redo.ok).toBeTruthy();
     const redoJson = await redo.json();
     expect(redoJson.responses).toHaveLength(0);
     expect(redoJson.pageResults).toHaveLength(0);
