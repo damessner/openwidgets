@@ -53,6 +53,23 @@ export function pageOfItem(pages, itemId) {
   return null;
 }
 
+/** True when every page before `pageId` has a passed result (sequential mode). */
+export function isPageUnlocked(pages, pageResults, pageId) {
+  if (!Array.isArray(pages)) return true;
+  const index = pages.findIndex((page) => page.id === pageId);
+  if (index <= 0) return true;
+  const passed = new Set((pageResults || []).filter((row) => row && row.passed).map((row) => row.pageId));
+  return pages.slice(0, index).every((page) => passed.has(page.id));
+}
+
+/** Index of the first page without a passed result (where the student continues). */
+export function currentPageIndex(pages, pageResults) {
+  if (!Array.isArray(pages) || pages.length === 0) return 0;
+  const passed = new Set((pageResults || []).filter((row) => row && row.passed).map((row) => row.pageId));
+  const index = pages.findIndex((page) => !passed.has(page.id));
+  return index === -1 ? pages.length - 1 : index;
+}
+
 export function defaultSettings() {
   return {
     instantFeedback: true,
