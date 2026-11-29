@@ -308,9 +308,11 @@ export async function mount(root, ctx) {
     }
     const rows = state.users.map((user) => {
       const isSelf = ctx.user && user.id === ctx.user.id;
-      const statusBadge = user.disabled
-        ? h('span.badge.badge-danger', t('teacher.user_disabled'))
-        : h('span.badge.badge-success', t('teacher.user_active'));
+      const statusBadge = user.approved === false
+        ? h('span.badge.badge-warning', t('teacher.user_pending'))
+        : user.disabled
+          ? h('span.badge.badge-danger', t('teacher.user_disabled'))
+          : h('span.badge.badge-success', t('teacher.user_active'));
       const roleBadge = h(
         `span.badge.${user.role === 'admin' ? 'badge-primary' : 'badge'}`,
         t(user.role === 'admin' ? 'teacher.role_admin' : 'teacher.role_teacher'),
@@ -326,6 +328,21 @@ export async function mount(root, ctx) {
         h('span', { html: icon(user.disabled ? 'play' : 'lock', { size: 16 }) }),
       );
       toggleButton.addEventListener('click', () => toggleDisabled(user));
+      const approveButton = h(
+        'button.btn.btn-sm.btn-primary',
+        { type: 'button', title: t('teacher.approve_user'), 'aria-label': t('teacher.approve_user') },
+        h('span', { html: icon('check', { size: 16 }) }),
+        ` ${t('teacher.approve_user')}`,
+      );
+      approveButton.addEventListener('click', async () => {
+        try {
+          await post(`/api/admin/users/${encodeURIComponent(user.id)}/approve`, {});
+          toast(t('teacher.approved'), 'info');
+          await load();
+        } catch (error) {
+          toast(errorMessage(error), 'error');
+        }
+      });
       const resetButton = h(
         'button.btn.btn-icon.btn-sm.btn-ghost',
         { type: 'button', title: t('teacher.reset_password'), 'aria-label': t('teacher.reset_password') },
@@ -350,7 +367,7 @@ export async function mount(root, ctx) {
         h('td', statusBadge),
         h('td.nowrap.small.muted', user.lastLoginAt ? formatDateTime(user.lastLoginAt) : t('teacher.never')),
         h('td.nowrap.small.muted', user.createdAt ? formatDateTime(user.createdAt) : '—'),
-        h('td', h('div.row.gap-1', toggleButton, resetButton, deleteButton)),
+        h('td', h('div.row.gap-1', ...(user.approved === false ? [approveButton] : []), toggleButton, resetButton, deleteButton)),
       );
     });
     card.appendChild(

@@ -375,6 +375,56 @@ test('auth: guards and login', async () => {
   state.admin = admin;
 });
 
+test('auth: self sign-up creates a pending account; admin unlocks it', async () => {
+  const anon = new Client(baseUrl);
+
+  // sign-up → 201 pending
+  const signup = await anon.post('/api/auth/signup', {
+    name: 'Neue Lehrkraft',
+    email: 'neu@schule.local',
+    password: 'super-secret-1',
+    locale: 'de',
+  });
+  assert.equal(signup.status, 201, signup.text);
+  assert.equal(signup.json.pending, true);
+  assert.equal(signup.json.user.approved, false);
+
+  // duplicate sign-up → 409 email_exists
+  const dup = await anon.post('/api/auth/signup', {
+    name: 'Zweite Person',
+    email: 'neu@schule.local',
+    password: 'super-secret-2',
+  });
+  assert.equal(dup.status, 409);
+  assert.equal(dup.json.error.code, 'email_exists');
+
+  // login while pending → 403 pending_approval
+  const pendingLogin = await anon.post('/api/auth/login', { email: 'neu@schule.local', password: 'super-secret-1' });
+  assert.equal(pendingLogin.status, 403);
+  assert.equal(pendingLogin.json.error.code, 'pending_approval');
+
+  // /api/me stays 401 while pending
+  expectStatus(await anon.get('/api/me'), 401, 'me while pending');
+
+  // admin sees the pending user and approves
+  const admin = state.admin;
+  const users = expectStatus(await admin.get('/api/admin/users'), 200, 'admin users list');
+  const pending = users.users.find((u) => u.email === 'neu@schule.local');
+  assert.ok(pending, 'pending user listed');
+  assert.equal(pending.approved, false);
+  assert.equal(pending.disabled, true);
+  const approve = expectStatus(await admin.post(`/api/admin/users/${pending.id}/approve`, {}), 200, 'approve');
+  assert.equal(approve.user.approved, true);
+  assert.equal(approve.user.disabled, false);
+
+  // now login works
+  const user = new Client(baseUrl);
+  const login = expectStatus(await user.post('/api/auth/login', { email: 'neu@schule.local', password: 'super-secret-1' }), 200, 'login after approval');
+  assert.equal(login.user.role, 'teacher');
+  assert.equal(login.user.approved, true);
+  expectStatus(await user.get('/api/me'), 200, 'me after approval');
+});
+
 test('activities: create, list, get', async () => {
   const admin = state.admin;
   const created = expectStatus(

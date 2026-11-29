@@ -310,7 +310,7 @@ CREATE INDEX IF NOT EXISTS idx_live_audio_plays_session ON live_audio_plays(sess
 
 export const db = new DatabaseSync(config.dbPath);
 
-const SCHEMA_VERSION = 11;
+const SCHEMA_VERSION = 12;
 
 /**
  * Migration ladder. When the schema changes in v0.2+, append
@@ -550,6 +550,17 @@ const MIGRATIONS = [
       }
       if (!cols.includes('last_check')) {
         db.exec('ALTER TABLE live_sessions ADD COLUMN last_check TEXT');
+      }
+    },
+  },
+  {
+    version: 12,
+    up() {
+      // Self sign-up: new accounts start unapproved (approved = 0) and disabled
+      // until an admin unlocks them.
+      const cols = db.prepare('PRAGMA table_info(users)').all().map((col) => col.name);
+      if (!cols.includes('approved')) {
+        db.exec('ALTER TABLE users ADD COLUMN approved INTEGER NOT NULL DEFAULT 1');
       }
     },
   },

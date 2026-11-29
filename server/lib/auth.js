@@ -47,6 +47,7 @@ export function publicUser(row) {
     name: row.name,
     role: row.role,
     locale: row.locale || 'de',
+    approved: row.approved === undefined ? true : row.approved !== 0,
     createdAt: row.created_at,
     lastLoginAt: row.last_login_at || null,
   };
@@ -137,7 +138,7 @@ export function minPasswordLength() {
   return config.demoMode ? 3 : 10;
 }
 
-export function createUser({ email, name, role = 'teacher', password, locale = 'de' }) {
+export function createUser({ email, name, role = 'teacher', password, locale = 'de', approved = true, disabled = false }) {
   const cleanEmail = String(email || '').trim();
   const cleanName = String(name || '').trim();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) throw new Error('invalid_email');
@@ -147,13 +148,15 @@ export function createUser({ email, name, role = 'teacher', password, locale = '
   if (findUserByEmail(cleanEmail)) throw new Error('email_exists');
   const id = uid();
   run(
-    'INSERT INTO users (id, email, name, role, password_hash, locale, created_at) VALUES (?,?,?,?,?,?,?)',
+    'INSERT INTO users (id, email, name, role, password_hash, locale, disabled, approved, created_at) VALUES (?,?,?,?,?,?,?,?,?)',
     id,
     cleanEmail,
     cleanName,
     role,
     hashPassword(password),
     locale === 'en' ? 'en' : 'de',
+    disabled ? 1 : 0,
+    approved ? 1 : 0,
     now(),
   );
   return publicUser(one('SELECT * FROM users WHERE id = ?', id));

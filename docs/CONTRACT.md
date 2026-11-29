@@ -252,7 +252,8 @@ Base path `/api`. JSON in/out (`Content-Type: application/json`), UTF-8. Errors 
 ### 5.1 Auth (Lead)
 | Method | Path | Body | Response |
 | --- | --- | --- | --- |
-| POST | `/api/auth/login` | `{email,password}` | `{user}` + cookie; 401 `invalid_credentials`; 429 after 10 fails/15min per IP |
+| POST | `/api/auth/login` | `{email,password}` | `{user}` + cookie; 401 `invalid_credentials`; 403 `pending_approval` for self-signed-up accounts not yet unlocked; 429 after 10 fails/15min per IP |
+| POST | `/api/auth/signup` | public, ≤5/h per IP | `{name,email,password,locale?}` | 201 `{pending:true, user}` — creates a **disabled, unapproved** teacher account (schema v12 `users.approved`); 409 `email_exists`; 400 validation |
 | POST | `/api/auth/logout` | — | 204 |
 | GET | `/api/me` | — | `{user}` or 401 |
 | PATCH | `/api/me` | `{name?, locale?, currentPassword?, password?}` | `{user}` |
@@ -312,7 +313,10 @@ Time limit: `started_at + timeLimitMinutes`; a 60 s grace applies on save. Past 
 | GET | `/api/admin/users` | — | `{users:[...]}` (admin) |
 | POST | `/api/admin/users` | `{email,name,role,password}` | `{user}` |
 | PATCH | `/api/admin/users/:id` | `{name?,role?,disabled?,password?}` | `{user}` |
+| POST | `/api/admin/users/:id/approve` | — | `{user}` — unlocks a pending self-sign-up (`approved=1, disabled=0`) |
 | DELETE | `/api/admin/users/:id` | — | 204; cannot delete self or last admin |
+
+**Helper chatbot** — teacher SPA mounts a floating widget bottom-right (`public/teacher/chat.js`). `POST /api/llm/chat` (teacher, LLM must be enabled, 40/h) `{messages:[{role,content}], context?}` → `{reply}` (multi-turn via `chatText` in `server/llm/core.js`). If the model replies with a single `{"tool":"create_worksheet",…}` JSON line, the client runs `POST /api/llm/generate-worksheet` and links into the editor. **History view** — `/teacher/history?assignment=<id>` (participants with started/submitted times, status, score/percent/grade via `GET /api/assignments/:id/results`, link to `/teacher/grade?...&participant=` review, plus live sessions) and `?activity=<id>` (all assignments of the activity); dashboard "Actions" columns have a history icon button.
 | GET | `/api/admin/stats` | — | `{users,activities,assignments,participants,assets,dbBytes,assetsBytes,version}` |
 | POST | `/api/assets?filename=<name>` | raw bytes, `Content-Type` allowlist | `{asset:{id,url,filename,mime,size}}`; 400 `unsupported_type`; 413 too large |
 | GET | `/assets/:id/:filename` | — | bytes; `Cache-Control: public, max-age=31536000, immutable`; `Content-Disposition: inline` |
@@ -369,7 +373,7 @@ Live-player shape (single source of truth, used by `/live`, SSE and results):
 
 Entry validation: `term` required (≤200 chars), `translation` ≤200, `alternatives` ≤10 strings ≤200, `example` ≤1000, `notes` ≤500, `imageAssetId`/`audioAssetId` must exist in `assets` (400 otherwise). CSV parsing lives in `shared/vocab-csv.js` (`parseVocabCsv`) so server and tests share it. Lists are an **authoring library**: a `vocabulary` item stores a snapshot of entries, so editing/deleting a list never breaks saved activities.
 
-### 5.10 Pages (sequential worksheets) & live worksheet sessions (schema v10)
+### 5.10 Pages (sequential worksheets) & live worksheet sessions (schema v12)
 
 **Pages** — `definition.pages: [{id, title, itemIds[], layout?}] | null` (null = legacy flat worksheet). `layout`: `"auto"` (default) | `"single"` | `"split"`; `auto` resolves to `split` when the page has a text block AND scoreable items (`resolvePageLayout` in `shared/activity.js`) — split renders text left / tasks right on wide screens (iPad landscape), stacked on narrow. Validation: every item in exactly one page. Settings: `pagesMode: "free"|"sequential"` (default `free`), `pageMinPercent` (0–100, default 80), `nameRejoin` (bool, default true). In sequential mode the student sees one page at a time; `POST /api/participant/pages/:pageId/submit` scores the page (`passed` = all page items answered OR `percent >= pageMinPercent`), stores a `page_results` row and unlocks the next page; the response also includes `items:[{itemId, answered, correct, autoScore, maxScore}]` so the client can mark each task correct/wrong and render a green/red result bar. Responses for locked pages arerejected with 409 `page_locked`. `POST /api/participant/redo` wipes ALL responses + page results (whole worksheet blank again). Join payloads include `activity.pages` and `pageResults`. Audios are always rendered in a strip on top of the page (`itemHasAudio` in `shared/activity.js`), never next to the questions.
 

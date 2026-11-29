@@ -4,7 +4,7 @@ import { all, now, one, run, uid } from '../db.js';
 import { assertSameOrigin, badRequest, HttpError, json, readJson } from '../lib/http.js';
 import { requireAdmin, requireUser } from '../lib/auth.js';
 import { activityJson, definitionFromRow, requireParticipantAuth } from './_helpers.js';
-import { chatJson, isLlmEnabled, isTtsAvailable, llmRateLimit, PROVIDERS, publicLlmConfig, resolveLlmConfig, saveLlmConfig } from '../llm/core.js';
+import { chatJson, chatText, isLlmEnabled, isTtsAvailable, llmRateLimit, PROVIDERS, publicLlmConfig, resolveLlmConfig, saveLlmConfig } from '../llm/core.js';
 import { listVoices, MAX_TTS_CHARS, synthesizeSpeech } from '../llm/tts.js';
 import { assetJson, storeAssetBytes } from './assets.js';
 import { buildFeedbackPrompt, buildWorksheetPrompt, LENGTH_PRESETS, MIX_PRESETS, sanitizeFeedback, sanitizeGeneratedDefinition } from '../llm/prompts.js';
@@ -185,6 +185,42 @@ export function register(router) {
   // -------------------------------------------------------------------------
   // Student: individual feedback after submit (cached on the participant)
   // -------------------------------------------------------------------------
+  // -------------------------------------------------------------------------
+  // Helper chatbot (teacher): multi-turn chat about using OpenWidgets. When
+  // the user asks for a new worksheet, the model replies with a single JSON
+  // line {"tool":"create_worksheet", ...} which the client executes via
+  // /api/llm/generate-worksheet.
+  // -------------------------------------------------------------------------
+  const CHAT_LIMIT_PER_HOUR = 40;
+  router.post('/api/llm/chat', async (req, res) => {
+    assertSameOrigin(req);
+    const user = requireUser(req);
+    requireLlmEnabled();
+    llmRateLimit(`llm-chat:${user.id}`, CHAT_LIMIT_PER_HOUR);
+    const body = await readJson(req, 64 * 1024);
+
+    const messages = Array.isArray(body.messages) ? body.messages.slice(-20) : [];
+    if (!messages.length || typeof messages[messages.length - 1].content !== 'string') {
+      throw badRequest('validation_failed', 'messages must be a non-empty array');
+    }
+    for (const message of messages) {
+      if (!message || !['user', 'assistant'].includes(message.role) || typeof message.content !== 'string' || message.content.length > 2000) {
+        throw badRequest('validation_failed', 'each message needs role user|assistant and content ≤ 2000 chars');
+      }
+    }
+    const locale = user.locale === 'en' ? 'en' : 'de';
+    const context = typeof body.context === 'string' ? body.context.slice(0, 300) : '';
+    const system = [
+      `You are the OpenWidgets helper bot inside the teacher app (locale: ${locale}). Answer in ${locale === 'de' ? 'German' : 'English'}, briefly and practically.`,
+      'You help teachers use OpenWidgets: create and edit activities/worksheets in the editor (pages, item types, points, settings), publish assignments with a join code, run live worksheet sessions (/l/<code> with QR, timer, audio policy, check/reveal), grade submissions, and read the history view.',
+      context ? `Current screen context: ${context}` : '',
+      'If the user asks you to CREATE a worksheet/activity, reply with exactly one JSON line and nothing else: {"tool":"create_worksheet","topic":"...","subject":"...","grade":"...","length":"short|medium|long","template":"worksheet|quiz"}. Otherwise answer normally in plain text (no JSON).',
+    ].filter(Boolean).join('\n');
+
+    const reply = await chatText({ system, messages, temperature: 0.5 });
+    json(res, 200, { reply });
+  });
+
   router.get('/api/llm/feedback', async (req, res) => {
     const { participant } = requireParticipantAuth(req);
     const cached = participant.ai_feedback ? JSON.parse(participant.ai_feedback) : null;

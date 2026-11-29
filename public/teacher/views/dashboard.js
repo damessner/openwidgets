@@ -317,6 +317,10 @@ export async function mount(root, ctx) {
             kind: 'secondary',
             onClick: () => navigate(`/teacher/edit?id=${encodeURIComponent(activity.id)}`),
           }),
+          iconButton('history', t('teacher.history'), {
+            kind: 'secondary',
+            onClick: () => navigate(`/teacher/history?activity=${encodeURIComponent(activity.id)}`),
+          }),
           iconButton('play', t('teacher.publish_activity'), { kind: 'secondary', onClick: () => publishActivity(activity) }),
           iconButton('printer', t('teacher.print_worksheet'), {
             onClick: () => window.open(`/teacher/print?activity=${encodeURIComponent(activity.id)}`, '_blank'),
@@ -383,6 +387,10 @@ export async function mount(root, ctx) {
             h('span', { html: icon('cast', { size: 15 }) }),
             h('span', { text: ` ${t('teacher.live_start_short')}` }),
           ),
+          iconButton('history', t('teacher.history'), {
+            kind: 'secondary',
+            onClick: () => navigate(`/teacher/history?assignment=${encodeURIComponent(assignment.id)}`),
+          }),
           iconButton('chart', t('teacher.open_live'), {
             kind: 'secondary',
             onClick: () => navigate(`/teacher/assignment?id=${encodeURIComponent(assignment.id)}`),

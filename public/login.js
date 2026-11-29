@@ -16,6 +16,9 @@ registerMessages({
       'Diese Instanz wird selbst gehostet. Passwort vergessen? Bitte an die Administration wenden.',
     'login.compliance': 'DSGVO-konform · selbst gehostet · keine Drittanbieter-CDNs',
     'login.redirecting': 'Anmeldung erfolgreich — weiter …',
+    'login.signup_link': 'Noch kein Konto? Registrieren',
+    'errors.pending_approval': 'Dieses Konto wartet noch auf die Freischaltung durch die Administration.',
+    'errors.email_exists': 'Für diese E-Mail existiert bereits ein Konto.',
     'login.demo_title': 'Demo-Modus — nur zum Ausprobieren',
     'login.demo_hint':
       'Login: admin / admin. Fertige Demo-Arbeitsblätter sind vorhanden. Schwaches Passwort, keine echten Schüler:innen-Daten verwenden.',
@@ -32,6 +35,9 @@ registerMessages({
       'This instance is self-hosted. Forgot your password? Please contact your administrator.',
     'login.compliance': 'GDPR-compliant · self-hosted · no third-party CDNs',
     'login.redirecting': 'Signed in — continuing …',
+    'login.signup_link': 'No account yet? Sign up',
+    'errors.pending_approval': 'This account is still waiting to be unlocked by an administrator.',
+    'errors.email_exists': 'An account with this email already exists.',
     'login.demo_title': 'Demo mode — for trying things out only',
     'login.demo_hint':
       'Login: admin / admin. Demo worksheets are preloaded. Weak password — do not use real student data.',

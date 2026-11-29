@@ -1,0 +1,91 @@
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Registrieren — OpenWidgets</title>
+  <link rel="stylesheet" href="/app.css">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <style>
+    body {
+      background-image:
+        radial-gradient(900px 460px at 85% -10%, rgb(15 118 110 / 11%), transparent 62%),
+        radial-gradient(760px 420px at -10% 110%, rgb(217 119 6 / 8%), transparent 58%);
+    }
+    .login-shell { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 24px; position: relative; }
+    .login-blob { position: fixed; border-radius: 50%; filter: blur(76px); pointer-events: none; z-index: 0; }
+    .login-blob-a { width: 340px; height: 340px; top: -90px; right: -70px; background: rgb(15 118 110 / 16%); }
+    .login-blob-b { width: 300px; height: 300px; bottom: -110px; left: -60px; background: rgb(217 119 6 / 12%); }
+    .login-card { width: min(430px, 100%); position: relative; z-index: 1; padding: 32px; border-radius: var(--radius-lg); border-top: 4px solid var(--primary); box-shadow: var(--shadow-lg); }
+    .login-brand { justify-content: center; margin-bottom: 20px; font-size: 1.15rem; }
+    .login-brand .brand-mark { width: 40px; height: 40px; border-radius: 12px; font-size: 1.05rem; }
+    .login-title { font-size: 1.5rem; margin-bottom: 6px; }
+    .login-footer { margin-top: 20px; display: flex; justify-content: center; }
+    .success-box {
+      background: var(--success-soft, rgb(22 163 74 / 10%));
+      color: var(--success);
+      border: 1px solid rgb(22 163 74 / 25%);
+      border-radius: var(--radius);
+      padding: 12px 14px;
+      margin-bottom: 16px;
+      font-size: 0.9rem;
+      line-height: 1.5;
+    }
+    @media (prefers-color-scheme: dark) {
+      body { background-image: radial-gradient(900px 460px at 85% -10%, rgb(45 212 191 / 12%), transparent 62%), radial-gradient(760px 420px at -10% 110%, rgb(251 191 36 / 8%), transparent 58%); }
+      .login-blob-a { background: rgb(45 212 191 / 14%); }
+      .login-blob-b { background: rgb(251 191 36 / 10%); }
+    }
+  </style>
+</head>
+<body>
+  <main class="login-shell">
+    <div class="login-blob login-blob-a" aria-hidden="true"></div>
+    <div class="login-blob login-blob-b" aria-hidden="true"></div>
+    <div class="login-card card">
+      <a class="brand login-brand" href="/">
+        <span class="brand-mark" aria-hidden="true">OW</span>
+        OpenWidgets
+      </a>
+      <h1 class="center login-title" data-i18n="signup.title">Konto erstellen</h1>
+      <p class="small muted center mb-3" data-i18n="signup.subtitle">
+        Lehrkräfte-Registrierung. Das Konto wird von der Administration freigeschaltet.
+      </p>
+
+      <div id="signup-success" class="success-box" role="status" hidden></div>
+      <div id="signup-error" class="error-text mb-3" role="alert" hidden></div>
+
+      <form id="signup-form" novalidate>
+        <div class="field">
+          <label class="label" for="name" data-i18n="common.name">Name</label>
+          <input class="input" id="name" name="name" type="text" autocomplete="name" required spellcheck="false">
+        </div>
+        <div class="field">
+          <label class="label" for="email" data-i18n="common.email">E-Mail</label>
+          <input class="input" id="email" name="email" type="email" autocomplete="username" required inputmode="email" spellcheck="false">
+        </div>
+        <div class="field">
+          <label class="label" for="password" data-i18n="common.password">Passwort</label>
+          <input class="input" id="password" name="password" type="password" autocomplete="new-password" required minlength="10">
+          <p class="small faint mt-1 mb-0" data-i18n="signup.password_hint">Mindestens 10 Zeichen.</p>
+        </div>
+        <div class="field">
+          <label class="label" for="password2" data-i18n="signup.password_repeat">Passwort wiederholen</label>
+          <input class="input" id="password2" name="password2" type="password" autocomplete="new-password" required minlength="10">
+        </div>
+        <button class="btn btn-primary btn-block btn-lg" id="signup-submit" type="submit" data-i18n="signup.submit">
+          Registrieren
+        </button>
+      </form>
+
+      <p class="small faint center mt-4 mb-0">
+        <a href="/login" data-i18n="signup.back_to_login">Zurück zum Login</a>
+      </p>
+      <div class="login-footer">
+        <div id="lang-slot"></div>
+      </div>
+    </div>
+  </main>
+
+  <script type="module" src="/signup.js"></script>
+</body>
+</html>

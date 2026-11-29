@@ -349,6 +349,49 @@ export async function chatJson({ system, user, temperature = 0.4, fetchImpl = gl
   return value;
 }
 
+/**
+ * Free-form multi-turn chat (helper bot): messages = [{role:'user'|'assistant', content}].
+ * The transcript is flattened into the single user turn the providers accept.
+ * `fetchImpl` is injectable for tests.
+ */
+export async function chatText({ system, messages, temperature = 0.6, fetchImpl = globalThis.fetch } = {}) {
+  const cfg = resolveLlmConfig();
+  if (!cfg.enabled || !cfg.providerKnown) throw new HttpError(409, 'llm_disabled', 'LLM integration is disabled');
+  if (!cfg.apiKey) throw new HttpError(409, 'llm_no_key', 'No LLM API key configured (admin settings)');
+
+  const transcript = (Array.isArray(messages) ? messages : [])
+    .filter((m) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string')
+    .map((m) => `${m.role === 'assistant' ? 'Assistant' : 'User'}: ${m.content}`)
+    .join('\n');
+  const build = cfg.provider === 'gemini' ? geminiRequest : cfg.provider === 'mistral' ? mistralRequest : openRouterRequest;
+  const parse = cfg.provider === 'gemini' ? parseGeminiResponse : parseOpenRouterResponse;
+  const { url, init } = build(cfg, { system, user: transcript, temperature });
+  init.signal = AbortSignal.timeout(60_000);
+
+  let response;
+  try {
+    response = await fetchImpl(url, init);
+  } catch (error) {
+    throw new HttpError(502, 'llm_unreachable', `LLM request failed: ${error && error.message ? error.message : 'network error'}`);
+  }
+  if (!response.ok) {
+    let detail = '';
+    try {
+      detail = (await response.text()).slice(0, 300);
+    } catch { /* ignore */ }
+    throw new HttpError(502, 'llm_failed', `LLM provider answered ${response.status}${detail ? `: ${detail}` : ''}`);
+  }
+  let payload;
+  try {
+    payload = await response.json();
+  } catch {
+    throw new HttpError(502, 'llm_invalid_json', 'LLM provider returned non-JSON');
+  }
+  const text = parse(payload);
+  if (!text) throw new HttpError(502, 'llm_failed', 'The model returned no content');
+  return text;
+}
+
 // ---------------------------------------------------------------------------
 // Rate limiting (in-memory sliding window, same pattern as participant.js)
 // ---------------------------------------------------------------------------

@@ -1,9 +1,10 @@
 // Teacher authentication endpoints. Owned by the Lead.
-import { readJson, json, noContent, badRequest, unauthorized, rateLimited, assertSameOrigin, clientIp } from '../lib/http.js';
+import { readJson, json, noContent, badRequest, unauthorized, forbidden, conflict, rateLimited, assertSameOrigin, clientIp } from '../lib/http.js';
 import { config } from '../config.js';
 import { now, one, run } from '../db.js';
 import {
   createSession,
+  createUser,
   destroySession,
   hashPassword,
   publicUser,
@@ -62,7 +63,15 @@ export function register(router) {
     if (!email || !password) throw badRequest('missing_credentials', 'Email and password are required');
 
     const row = one('SELECT * FROM users WHERE email = ?', email);
-    if (!row || row.disabled || !verifyPassword(password, row.password_hash)) {
+    if (!row || !verifyPassword(password, row.password_hash)) {
+      bumpFailure(ip);
+      throw unauthorized('invalid_credentials');
+    }
+    if (row.approved === 0) {
+      // Self sign-up: account exists but an admin has not unlocked it yet.
+      throw forbidden('pending_approval', 'This account is waiting for approval by an administrator');
+    }
+    if (row.disabled) {
       bumpFailure(ip);
       throw unauthorized('invalid_credentials');
     }
@@ -77,6 +86,46 @@ export function register(router) {
     assertSameOrigin(req);
     destroySession(req, res);
     noContent(res);
+  });
+
+  // -------------------------------------------------------------------------
+  // Self sign-up (teacher): creates a DISABLED, UNAPPROVED account — an admin
+  // must unlock it (Admin → users → approve) before login works.
+  // -------------------------------------------------------------------------
+  const signupWindows = new Map(); // ip -> { count, resetAt }
+  router.post('/api/auth/signup', async (req, res) => {
+    assertSameOrigin(req);
+    const ip = clientIp(req, config.trustProxy) || 'unknown';
+    const nowMs = Date.now();
+    const entry = signupWindows.get(ip);
+    if (!entry || entry.resetAt < nowMs) signupWindows.set(ip, { count: 1, resetAt: nowMs + 60 * 60 * 1000 });
+    else if (entry.count >= 5) throw rateLimited();
+    else entry.count += 1;
+
+    const body = await readJson(req, 16 * 1024);
+    let user;
+    try {
+      user = createUser({
+        email: body.email,
+        name: body.name,
+        role: 'teacher',
+        password: body.password,
+        locale: body.locale === 'en' ? 'en' : 'de',
+        approved: false,
+        disabled: true,
+      });
+    } catch (error) {
+      const code = error && error.message ? error.message : 'invalid_request';
+      if (code === 'email_exists') throw conflict('email_exists', 'A user with this email already exists');
+      const messages = {
+        invalid_email: 'Email is not valid',
+        invalid_name: 'Name must be 2-120 characters',
+        weak_password: 'Password must be at least 10 characters',
+      };
+      if (messages[code]) throw badRequest(code, messages[code]);
+      throw error;
+    }
+    json(res, 201, { pending: true, user });
   });
 
   // -------------------------------------------------------------------------

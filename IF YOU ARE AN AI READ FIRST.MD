@@ -102,6 +102,22 @@ unless they write English.
 - `MORE1/` — source book scans; **gitignored**.
 
 ## Feature state (all live on prod @ `9b6d322`)
+- **Self sign-up (schema v12)**: `/signup` page (landing + login link) →
+  `POST /api/auth/signup` creates a disabled+unapproved teacher
+  (`users.approved=0`); login → 403 `pending_approval`; admin unlocks via
+  `POST /api/admin/users/:id/approve` (Admin view shows a "Freischalten"
+  button + pending badge).
+- **Helper chatbot**: floating button bottom-right in the teacher SPA
+  (`public/teacher/chat.js`, mounted in app.js) → `POST /api/llm/chat`
+  (multi-turn, `chatText` in server/llm/core.js, 40/h per user). If the model
+  answers with a `{"tool":"create_worksheet",…}` JSON line, the widget calls
+  `/api/llm/generate-worksheet` and links into the editor. Without LLM config
+  it falls back to a static hint.
+- **History**: clock icon in the dashboard "Actions" columns →
+  `/teacher/history?assignment=<id>` (participants with started/submitted
+  times, status, score/%/grade, link to the grade review with the exact
+  worksheet + entered answers, plus live sessions with room/CSV links) and
+  `?activity=<id>` (all assignments of an activity).
 
 - Classes with courses (Unit 1–3), sequence mode (locked until previous done),
   bonus items (⭐), class statistics, publish → 6-char code `/c/CODE`.

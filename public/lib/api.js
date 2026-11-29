@@ -221,6 +221,8 @@ export async function uploadParticipantAsset(blob, token, filename = 'aufnahme.w
 const ERROR_MESSAGE_KEYS = {
   network_error: 'errors.network_error',
   invalid_credentials: 'errors.invalid_credentials',
+  pending_approval: 'errors.pending_approval',
+  email_exists: 'errors.email_exists',
   unauthorized: 'errors.unauthorized',
   forbidden: 'errors.forbidden',
   not_found: 'errors.not_found',

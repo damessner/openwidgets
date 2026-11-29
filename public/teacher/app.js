@@ -13,6 +13,7 @@ import * as editorView from './views/editor.js';
 import * as assignmentView from './views/assignment.js';
 import * as liveView from './views/live.js';
 import * as gradeView from './views/grade.js';
+import * as historyView from './views/history.js';
 import * as adminView from './views/admin.js';
 import * as printView from './views/print.js';
 import * as classesView from './views/classes.js';
@@ -21,6 +22,7 @@ import * as vocabView from './views/vocab.js';
 import * as vocabEditView from './views/vocab-edit.js';
 import * as writingView from './views/writing.js';
 import * as writingMonitorView from './views/writing-monitor.js';
+import { mountChat } from './chat.js';
 
 const ROUTES = [
   { name: 'dashboard', pattern: /^\/teacher\/dashboard\/?$/, view: dashboardView },
@@ -28,6 +30,7 @@ const ROUTES = [
   { name: 'assignment', pattern: /^\/teacher\/assignment\/?$/, view: assignmentView },
   { name: 'live', pattern: /^\/teacher\/live\/?$/, view: liveView },
   { name: 'grade', pattern: /^\/teacher\/grade\/?$/, view: gradeView },
+  { name: 'history', pattern: /^\/teacher\/history\/?$/, view: historyView },
   { name: 'classes', pattern: /^\/teacher\/classes\/?$/, view: classesView },
   { name: 'class-edit', pattern: /^\/teacher\/class\/?$/, view: classEditView },
   { name: 'vocab', pattern: /^\/teacher\/vocab\/?$/, view: vocabView },
@@ -415,6 +418,7 @@ async function boot() {
   buildUserChip();
   document.documentElement.lang = getLocale();
   loadCapabilitiesVersion();
+  mountChat(document.body); // floating helper chatbot, bottom-right
   await render();
 }
 

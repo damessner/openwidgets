@@ -203,6 +203,7 @@ function pageHandler(file) {
 
 router.get('/', pageHandler('index.html'));
 router.get('/login', pageHandler('login.html'));
+router.get('/signup', pageHandler('signup.html'));
 router.get('/teacher', pageHandler('teacher/index.html'));
 router.get('/teacher/preview', pageHandler('teacher/preview.html'));
 router.get('/teacher/*', pageHandler('teacher/index.html'));

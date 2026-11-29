@@ -12,7 +12,7 @@ import {
 import { assertSameOrigin, badRequest, conflict, json, noContent, notFound, HttpError, readJson } from '../lib/http.js';
 
 function adminUserJson(row) {
-  return { ...publicUser(row), disabled: !!row.disabled };
+  return { ...publicUser(row), disabled: !!row.disabled, approved: row.approved === undefined ? true : row.approved !== 0 };
 }
 
 const CREATE_ERROR_CODES = new Set(['invalid_email', 'invalid_name', 'invalid_role', 'weak_password']);
@@ -103,6 +103,17 @@ export function register(router) {
     }
     void admin;
     json(res, 200, { user: adminUserJson(one('SELECT * FROM users WHERE id = ?', row.id)) });
+  });
+
+  // Unlock a self-signed-up account (approved = 1, disabled = 0).
+  router.post('/api/admin/users/:id/approve', async (req, res, params) => {
+    assertSameOrigin(req);
+    requireAdmin(req);
+    const row = one('SELECT * FROM users WHERE id = ?', String(params.id));
+    if (!row) throw notFound('user_not_found');
+    run('UPDATE users SET approved = 1, disabled = 0 WHERE id = ?', row.id);
+    const fresh = one('SELECT * FROM users WHERE id = ?', row.id);
+    json(res, 200, { user: adminUserJson(fresh) });
   });
 
   router.delete('/api/admin/users/:id', async (req, res, params) => {
