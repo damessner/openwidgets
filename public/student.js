@@ -48,6 +48,7 @@ import {
 import { icon } from './lib/icons.js';
 import { mountItem, getRenderer } from './render/index.js';
 import { hashString } from '../shared/util.js';
+import { currentPageIndex as computeCurrentPageIndex } from '../shared/activity.js';
 
 // ---------------------------------------------------------------------------
 // i18n (DE first, EN second; keys are namespaced student.*)
@@ -120,6 +121,16 @@ registerMessages({
     'student.offline_pending': 'Offline — {count} Antwort(en) warten auf Übertragung.',
     'student.online_again': 'Verbindung wieder da — Antworten werden übertragen …',
     'student.submit': 'Abgeben',
+    'student.page_of': 'Seite {current} von {total}',
+    'student.page_submit': 'Seite abgeben & weiter',
+    'student.page_submitting': 'Seite wird abgegeben …',
+    'student.page_result': 'Ergebnis: {correct} von {total} richtig ({percent} %)',
+    'student.page_passed': 'Bestanden! Weiter zur nächsten Seite.',
+    'student.page_failed': 'Nicht bestanden (Ziel: {minPercent} %). Das Arbeitsblatt wird zurückgesetzt — fang von vorne an.',
+    'student.page_continue': 'Weiter',
+    'student.page_redo': 'Arbeitsblatt neu starten',
+    'student.page_final_submit': 'Alle Seiten bestanden — jetzt endgültig abgeben',
+    'errors.page_locked': 'Diese Seite ist noch gesperrt. Schließe zuerst die vorherigen Seiten ab.',
     'student.submit_confirm_title': 'Aufgabe abgeben?',
     'student.submit_confirm_text': 'Nach der Abgabe können Sie Ihre Antworten nicht mehr ändern.',
     'student.submit_confirm_unanswered': 'Es gibt noch {count} unbeantwortete Aufgabe(n). Trotzdem abgeben?',
@@ -233,6 +244,16 @@ registerMessages({
     'student.offline_pending': 'Offline — {count} answer(s) waiting to be sent.',
     'student.online_again': 'Connection restored — sending answers …',
     'student.submit': 'Submit',
+    'student.page_of': 'Page {current} of {total}',
+    'student.page_submit': 'Submit page & continue',
+    'student.page_submitting': 'Submitting page …',
+    'student.page_result': 'Result: {correct} of {total} correct ({percent}%)',
+    'student.page_passed': 'Passed! On to the next page.',
+    'student.page_failed': 'Not passed (goal: {minPercent}%). The worksheet is reset — start again from the top.',
+    'student.page_continue': 'Continue',
+    'student.page_redo': 'Restart worksheet',
+    'student.page_final_submit': 'All pages passed — submit for good now',
+    'errors.page_locked': 'This page is locked yet. Finish the previous pages first.',
     'student.submit_confirm_title': 'Submit assignment?',
     'student.submit_confirm_text': 'After submitting you cannot change your answers.',
     'student.submit_confirm_unanswered': 'There are still {count} unanswered item(s). Submit anyway?',
@@ -356,6 +377,12 @@ const state = {
   assignmentClosed: false,
   resumed: false,
   ttsItemId: null,
+  // Paged worksheets (sequential mode): pages from the activity, pageResults
+  // from the server, currentPageIndex = first page not yet passed.
+  pages: null,
+  pageResults: [],
+  currentPageIndex: 0,
+  pageBanner: null,
 };
 
 /** itemId → { item, section, content, renderer, starBtn, ttsBtn, mode, index } */
@@ -478,7 +505,109 @@ function isScoreable(item) {
 }
 
 function scoreableItems() {
-  return state.items.filter((item) => item.type !== 'text' || textHasGaps(item));
+  return visibleItems().filter((item) => item.type !== 'text' || textHasGaps(item));
+}
+
+// ---------------------------------------------------------------------------
+// Paged worksheets (sequential mode): only the current page is visible and
+// editable; the next page unlocks when the current one is submitted & passed.
+// ---------------------------------------------------------------------------
+
+function pagedMode() {
+  return (
+    Array.isArray(state.pages) &&
+    state.pages.length > 0 &&
+    state.settings.pagesMode === 'sequential' &&
+    state.template !== 'quiz' &&
+    !state.submitted
+  );
+}
+
+function currentPage() {
+  if (!Array.isArray(state.pages) || !state.pages.length) return null;
+  const index = Math.min(Math.max(state.currentPageIndex, 0), state.pages.length - 1);
+  return state.pages[index];
+}
+
+function pageItems(page) {
+  const target = page || currentPage();
+  if (!target) return state.items;
+  const byId = new Map(state.items.map((item) => [item.id, item]));
+  return target.itemIds.map((itemId) => byId.get(itemId)).filter(Boolean);
+}
+
+/** Items visible right now (whole worksheet, or just the current page). */
+function visibleItems() {
+  return pagedMode() ? pageItems() : state.items;
+}
+
+function allPagesPassed() {
+  if (!Array.isArray(state.pages) || !state.pages.length) return false;
+  const passed = new Set(state.pageResults.filter((row) => row.passed).map((row) => row.pageId));
+  return state.pages.every((page) => passed.has(page.id));
+}
+
+async function submitPage() {
+  const page = currentPage();
+  if (!page || state.pageBanner || !pagedMode()) return;
+  captureLiveAnswers();
+  // Flush pending saves of the visible page first so the page result is complete.
+  for (const item of pageItems(page)) {
+    if (dirty.has(item.id) || inFlight.has(item.id)) {
+      try {
+        await saveItem(item.id);
+      } catch {
+        /* saveItem reports errors itself */
+      }
+    }
+  }
+  const btn = qs('[data-page-submit]', app);
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = t('student.page_submitting');
+  }
+  try {
+    const data = await post(
+      `/api/participant/pages/${encodeURIComponent(page.id)}/submit`,
+      {},
+      { headers: participantHeaders(state.token) },
+    );
+    state.pageResults = Array.isArray(data.pageResults) ? data.pageResults : state.pageResults;
+    state.pageBanner = { ...data, pageTitle: page.title || '' };
+    if (data.passed) {
+      state.currentPageIndex = computeCurrentPageIndex(state.pages, state.pageResults);
+    }
+    renderScreen();
+    scrollToTop();
+  } catch (error) {
+    if (handleSessionError(error)) return;
+    toast(errorMessage(error), 'error');
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = t('student.page_submit');
+    }
+  }
+}
+
+async function redoWorksheet() {
+  const banner = state.pageBanner;
+  if (!banner) return;
+  try {
+    const data = await post('/api/participant/redo', {}, { headers: participantHeaders(state.token) });
+    const wasSubmitted = applyPayload(data);
+    state.pageBanner = null;
+    if (wasSubmitted) {
+      loadResultView({ fallbackTitle: t('student.submitted_title') });
+      return;
+    }
+    state.screen = 'player';
+    renderScreen();
+    scrollToTop();
+    toast(t('student.page_redo'), 'info');
+  } catch (error) {
+    if (handleSessionError(error)) return;
+    toast(errorMessage(error), 'error');
+  }
 }
 
 function seedFor(item) {
@@ -1011,6 +1140,10 @@ function applyPayload(data) {
   state.activity = payload.activity || null;
   state.settings = (state.assignment && state.assignment.settings) || (state.activity && state.activity.settings) || {};
   state.items = Array.isArray(state.activity && state.activity.items) ? state.activity.items : [];
+  state.pages = Array.isArray(state.activity && state.activity.pages) ? state.activity.pages : null;
+  state.pageResults = Array.isArray(payload.pageResults) ? payload.pageResults : [];
+  state.currentPageIndex = computeCurrentPageIndex(state.pages, state.pageResults);
+  state.pageBanner = null;
   const template =
     (state.assignment && state.assignment.template) || (state.activity && state.activity.template) || 'worksheet';
   state.template = template === 'quiz' ? 'quiz' : 'worksheet';
@@ -1445,10 +1578,11 @@ function buildTaskNav() {
     h('span.task-nav-label', { html: icon('list', { size: 18 }) }, h('span', { text: t('student.task_nav_label') })),
   );
   const quizMode = state.template === 'quiz';
-  const openIdx = state.items.findIndex(
+  const items = quizMode ? state.items : visibleItems();
+  const openIdx = items.findIndex(
     (item) => scoreableItems().some((s) => s.id === item.id) && !isAnswered(item),
   );
-  state.items.forEach((item, index) => {
+  items.forEach((item, index) => {
     const btn = h(
       'button',
       { type: 'button', dataset: { taskNav: item.id }, title: itemTypeLabel(item) },
@@ -1457,10 +1591,11 @@ function buildTaskNav() {
     );
     btn.classList.toggle('is-done', isAnswered(item));
     if (quizMode) {
-      btn.classList.toggle('is-active', index === state.currentIndex);
+      btn.classList.toggle('is-active', state.items[index] && state.items[index].id === (state.items[state.currentIndex] || {}).id);
       btn.addEventListener('click', () => {
-        if (index !== state.currentIndex) {
-          state.currentIndex = index;
+        const stateIndex = state.items.findIndex((entry) => entry.id === item.id);
+        if (stateIndex >= 0 && stateIndex !== state.currentIndex) {
+          state.currentIndex = stateIndex;
           renderScreen();
         }
       });
@@ -1482,15 +1617,16 @@ function refreshTaskNav() {
   const nav = qs('.task-nav', app);
   if (!nav) return;
   const quizMode = state.template === 'quiz';
-  const openIdx = state.items.findIndex(
+  const items = quizMode ? state.items : visibleItems();
+  const openIdx = items.findIndex(
     (item) => scoreableItems().some((s) => s.id === item.id) && !isAnswered(item),
   );
   nav.querySelectorAll('[data-task-nav]').forEach((btn) => {
-    const item = state.items.find((it) => it.id === btn.dataset.taskNav);
+    const item = items.find((it) => it.id === btn.dataset.taskNav);
     if (!item) return;
     btn.classList.toggle('is-done', isAnswered(item));
     if (quizMode) btn.classList.toggle('is-active', state.items.indexOf(item) === state.currentIndex);
-    else btn.classList.toggle('is-active', state.items.indexOf(item) === (openIdx >= 0 ? openIdx : 0));
+    else btn.classList.toggle('is-active', items.indexOf(item) === (openIdx >= 0 ? openIdx : 0));
     const check = btn.querySelector('.icon');
     if (isAnswered(item) && !check) btn.prepend(h('span', { html: icon('check', { size: 15 }) }));
   });
@@ -1889,7 +2025,7 @@ function buildWorksheetScreen() {
       h('p.student-practice-banner', { role: 'note', text: t('student.practice_banner') }),
     );
   }
-  if (state.activity && state.activity.description) {
+  if (state.activity && state.activity.description && !pagedMode()) {
     const description = h('div.card.compact');
     const body = h('div.small.muted');
     renderRichText(body, String(state.activity.description));
@@ -1900,17 +2036,104 @@ function buildWorksheetScreen() {
     wrap.appendChild(h('div.card.empty', h('p.empty-title', { text: t('student.no_items') })));
     return wrap;
   }
+  const paged = pagedMode();
+  const items = paged ? pageItems() : state.items;
+  if (paged) {
+    wrap.appendChild(buildPageHeader());
+    if (state.pageBanner) wrap.appendChild(buildPageBanner());
+  }
   wrap.appendChild(buildTaskNav());
   const list = h('ul.student-items.compact');
-  state.items.forEach((item, index) => {
+  items.forEach((item, index) => {
     const li = h('li');
     li.appendChild(createItemCard(item, index));
     list.appendChild(li);
   });
   wrap.appendChild(list);
-  wrap.appendChild(buildSubmitBar());
+  if (paged && !allPagesPassed()) {
+    wrap.appendChild(buildPageBar());
+  } else {
+    wrap.appendChild(buildSubmitBar());
+  }
   updatePlayerProgress();
   return wrap;
+}
+
+/** Header of the current page (title + "Seite x von y"). */
+function buildPageHeader() {
+  const page = currentPage();
+  const head = h('div.card.compact.student-page-head');
+  head.appendChild(
+    h('div.row.between.wrap.gap-2', [
+      h('h2.card-title.mb-0', { text: page && page.title ? page.title : '' }),
+      h('span.badge.badge-primary', {
+        text: t('student.page_of', {
+          current: formatNumber(Math.min(state.currentPageIndex, (state.pages || []).length - 1) + 1),
+          total: formatNumber((state.pages || []).length),
+        }),
+      }),
+    ]),
+  );
+  return head;
+}
+
+/** Result banner after a page submit (passed → continue, failed → redo all). */
+function buildPageBanner() {
+  const banner = state.pageBanner;
+  const box = h(`div.card.compact.student-page-banner.${banner.passed ? 'student-page-banner-passed' : 'student-page-banner-failed'}`, {
+    role: 'status',
+  });
+  box.appendChild(
+    h('p.mb-1', { text: t('student.page_result', { correct: formatNumber(banner.correct), total: formatNumber(banner.total), percent: formatNumber(Math.round(banner.percent)) }) }),
+  );
+  if (banner.passed) {
+    box.appendChild(h('p.small.muted.mb-2', { text: t('student.page_passed') }));
+    const continueBtn = h('button.btn.btn-primary', { type: 'button' }, t('student.page_continue'));
+    continueBtn.addEventListener('click', () => {
+      state.pageBanner = null;
+      state.currentPageIndex = computeCurrentPageIndex(state.pages, state.pageResults);
+      renderScreen();
+      scrollToTop();
+    });
+    box.appendChild(continueBtn);
+  } else {
+    box.appendChild(h('p.small.muted.mb-2', { text: t('student.page_failed', { minPercent: formatNumber(banner.minPercent) }) }));
+    const redoBtn = h('button.btn.btn-danger', { type: 'button' }, t('student.page_redo'));
+    redoBtn.addEventListener('click', () => redoWorksheet());
+    box.appendChild(redoBtn);
+  }
+  return box;
+}
+
+/** Bottom bar in paged mode: submit current page (or final submit when done). */
+function buildPageBar() {
+  const bar = h('div.student-submit-bar.no-print');
+  const info = h('div.student-submit-info', { dataset: { submitInfo: '1' } });
+  bar.appendChild(info);
+  if (allPagesPassed()) {
+    const submitBtn = h(
+      'button.btn.btn-primary.btn-lg',
+      { type: 'button', 'data-submit': '1' },
+      h('span', { html: icon('check', { size: 18 }) }),
+      h('span', { text: t('student.page_final_submit') }),
+    );
+    submitBtn.addEventListener('click', () => submitAssignment());
+    bar.appendChild(submitBtn);
+    return bar;
+  }
+  const page = currentPage();
+  const submitBtn = h(
+    'button.btn.btn-primary.btn-lg',
+    { type: 'button', 'data-page-submit': '1' },
+    h('span', { html: icon('arrow-right', { size: 18 }) }),
+    h('span', { text: t('student.page_submit') }),
+  );
+  submitBtn.disabled = !!state.pageBanner;
+  submitBtn.addEventListener('click', () => submitPage());
+  if (state.resumed) bar.appendChild(switchPersonButton());
+  bar.appendChild(submitBtn);
+  updatePlayerProgress();
+  return bar;
 }
 
 function buildSubmitBar() {

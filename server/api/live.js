@@ -1,0 +1,535 @@
+// Live Worksheet API — ephemeral, teacher-paced rounds (CONTRACT.md §5.9).
+// A live session is created from an assignment but is fully separate from it:
+// own join code (/l/<code>), own participants (name = temp user, name-rejoin),
+// own responses. Nothing lands in the assignment's graded results.
+//
+// Teacher controls: start / next / prev / restart / end + audio broadcast
+// (play/pause/replay for every student at once). Students are locked to the
+// current step and receive step/audio events over SSE.
+import { all, now, one, run, tx, uid, parseJson } from '../db.js';
+import { requireUser } from '../lib/auth.js';
+import { publish, subscribe, sseOpen, sseSend, isOnline } from '../lib/events.js';
+import {
+  assertSameOrigin,
+  badRequest,
+  clientIp,
+  conflict,
+  HttpError,
+  json,
+  noContent,
+  notFound,
+  rateLimited,
+  readJson,
+} from '../lib/http.js';
+import { activityStats, itemIsScoreable } from '../../shared/activity.js';
+import { getType, sanitizeItem } from '../../shared/items/index.js';
+import {
+  definitionFromRow,
+  enrichPinImageUrls,
+  generateLiveCode,
+  newParticipantToken,
+  requireOwnedAssignment,
+  roundScore,
+  settingsFor,
+  stepsForDefinition,
+  tokenHash,
+} from './_helpers.js';
+
+const JOIN_LIMIT_PER_IP = 30;
+const SAVE_LIMIT_PER_TOKEN = 120;
+const RATE_WINDOW_MS = 60000;
+const windows = new Map();
+
+function checkRateLimit(key, limit) {
+  const nowMs = Date.now();
+  const entry = windows.get(key);
+  if (windows.size > 5000) {
+    for (const [candidate, value] of windows) {
+      if (value.resetAt < nowMs) windows.delete(candidate);
+    }
+  }
+  if (!entry || entry.resetAt < nowMs) {
+    windows.set(key, { count: 1, resetAt: nowMs + RATE_WINDOW_MS });
+    return;
+  }
+  if (entry.count >= limit) throw rateLimited();
+  entry.count += 1;
+}
+
+function findSessionByCode(code) {
+  const normalized = String(code || '').trim().toUpperCase();
+  if (!normalized) return null;
+  return one('SELECT * FROM live_sessions WHERE code = ?', normalized);
+}
+
+function sessionActivity(sessionRow) {
+  return one('SELECT * FROM activities WHERE id = ?', sessionRow.activity_id);
+}
+
+function stepsOf(sessionRow) {
+  const steps = parseJson(sessionRow.steps, []);
+  return Array.isArray(steps) ? steps : [];
+}
+
+function currentStep(sessionRow) {
+  const steps = stepsOf(sessionRow);
+  const index = Math.min(Math.max(Number(sessionRow.current_step) || 0, 0), Math.max(steps.length - 1, 0));
+  return steps.length ? { index, ...steps[index] } : null;
+}
+
+function sessionJson(sessionRow, activityRow) {
+  const steps = stepsOf(sessionRow);
+  const definition = activityRow ? definitionFromRow(activityRow) : null;
+  return {
+    code: sessionRow.code,
+    status: sessionRow.status,
+    step: Number(sessionRow.current_step) || 0,
+    stepCount: steps.length,
+    title: activityRow ? activityRow.title : '',
+    activityTitle: definition ? definition.title : '',
+    template: activityRow ? activityRow.template : 'worksheet',
+    locale: activityRow ? activityRow.locale : 'de',
+    url: `/l/${sessionRow.code}`,
+    createdAt: sessionRow.created_at,
+  };
+}
+
+/** Sanitized items of one step (never answer keys), with asset URLs filled in. */
+function stepItems(definition, step) {
+  if (!step || !definition) return [];
+  const byId = new Map(definition.items.map((item) => [item.id, item]));
+  const items = step.itemIds.map((itemId) => byId.get(itemId)).filter(Boolean).map((item) => sanitizeItem(item));
+  enrichPinImageUrls(items);
+  return items;
+}
+
+function stepMeta(step) {
+  if (!step) return null;
+  return { id: step.id, title: step.title, index: step.index, itemCount: step.itemIds.length };
+}
+
+function participantJson(row) {
+  return {
+    id: row.id,
+    name: row.name,
+    status: row.status,
+    score: roundScore(row.score),
+    maxScore: roundScore(row.max_score),
+    joinedAt: row.joined_at,
+    submittedAt: row.submitted_at || null,
+    online: isOnline(row.last_seen_at),
+  };
+}
+
+function liveResponsesFor(participantId) {
+  return all('SELECT * FROM live_responses WHERE participant_id = ? ORDER BY updated_at ASC', participantId).map((row) => ({
+    itemId: row.item_id,
+    response: parseJson(row.response, {}),
+    result: { correct: !!row.correct, autoScore: roundScore(row.auto_score), maxScore: roundScore(row.max_score) },
+  }));
+}
+
+/**
+ * Per-item aggregates for the current step: how many participants answered
+ * correct (green), wrong (red) or not at all (open).
+ */
+function statsFor(sessionRow, activityRow) {
+  const definition = definitionFromRow(activityRow);
+  const step = currentStep(sessionRow);
+  const participants = all('SELECT * FROM live_participants WHERE session_id = ? ORDER BY joined_at ASC', sessionRow.id);
+  if (!step) return { step: null, items: [], participants: participants.map(participantJson) };
+  const byId = new Map(definition.items.map((item) => [item.id, item]));
+  const scoreable = step.itemIds.map((itemId) => byId.get(itemId)).filter((item) => item && itemIsScoreable(item));
+  const responses = all('SELECT * FROM live_responses WHERE session_id = ?', sessionRow.id);
+  const byItem = new Map();
+  for (const row of responses) {
+    if (!byItem.has(row.item_id)) byItem.set(row.item_id, []);
+    byItem.get(row.item_id).push(row);
+  }
+  const items = scoreable.map((item) => {
+    const rows = byItem.get(item.id) || [];
+    const correct = rows.filter((row) => row.correct).length;
+    const wrong = rows.filter((row) => !row.correct).length;
+    return {
+      itemId: item.id,
+      stem: item.stem || '',
+      type: item.type,
+      points: roundScore(item.points),
+      correct,
+      wrong,
+      open: Math.max(0, participants.length - rows.length),
+      answered: rows.length,
+      total: participants.length,
+    };
+  });
+  return { step: stepMeta(step), items, participants: participants.map(participantJson) };
+}
+
+function teacherChannel(sessionId) {
+  return `livet:${sessionId}`;
+}
+function studentChannel(sessionId) {
+  return `livep:${sessionId}`;
+}
+
+function broadcastStep(sessionRow, activityRow) {
+  const definition = definitionFromRow(activityRow);
+  const step = currentStep(sessionRow);
+  publish(studentChannel(sessionRow.id), {
+    type: 'step',
+    at: now(),
+    session: sessionJson(sessionRow, activityRow),
+    step: stepMeta(step),
+    items: stepItems(definition, step),
+  });
+  publish(teacherChannel(sessionRow.id), { type: 'session', at: now(), session: sessionJson(sessionRow, activityRow), stats: statsFor(sessionRow, activityRow) });
+}
+
+function broadcastStats(sessionRow, activityRow) {
+  publish(teacherChannel(sessionRow.id), { type: 'stats', at: now(), stats: statsFor(sessionRow, activityRow) });
+}
+
+function liveParticipantAuth(req, url) {
+  const header = req.headers['x-live-token'];
+  let token = Array.isArray(header) ? header[0] : header;
+  if (!token && url && url.searchParams) token = url.searchParams.get('token') || '';
+  if (typeof token !== 'string' || token.trim().length < 16) {
+    throw new HttpError(401, 'invalid_live_token', 'A live participant token is required');
+  }
+  const participant = one('SELECT * FROM live_participants WHERE token_hash = ?', tokenHash(token.trim()));
+  if (!participant) throw new HttpError(401, 'invalid_live_token', 'Invalid live participant token');
+  const session = one('SELECT * FROM live_sessions WHERE id = ?', participant.session_id);
+  if (!session) throw notFound('live_session_not_found');
+  const activity = sessionActivity(session);
+  if (!activity) throw notFound('activity_not_found');
+  return { participant, session, activity };
+}
+
+function requireOwnedSession(req, code) {
+  const user = requireUser(req);
+  const session = findSessionByCode(code);
+  if (!session) throw notFound('live_session_not_found');
+  if (user.role !== 'admin' && session.owner_id !== user.id) {
+    throw new HttpError(403, 'forbidden', 'You do not own this live session');
+  }
+  return { user, session, activity: sessionActivity(session) };
+}
+
+function studentPayload(participantRow, sessionRow, activityRow) {
+  const definition = definitionFromRow(activityRow);
+  const step = currentStep(sessionRow);
+  return {
+    participant: participantJson(participantRow),
+    session: sessionJson(sessionRow, activityRow),
+    step: stepMeta(step),
+    items: sessionRow.status === 'live' && step ? stepItems(definition, step) : [],
+    responses: liveResponsesFor(participantRow.id),
+  };
+}
+
+export function register(router) {
+  // -------------------------------------------------------------------------
+  // Teacher: create (or return the active) live session for an assignment
+  // -------------------------------------------------------------------------
+  router.post('/api/assignments/:id/live', async (req, res, params) => {
+    assertSameOrigin(req);
+    const user = requireUser(req);
+    const { assignment, activity } = requireOwnedAssignment(req, params.id);
+    await readJson(req, 16 * 1024);
+
+    const active = one(
+      "SELECT * FROM live_sessions WHERE assignment_id = ? AND status != 'done' ORDER BY created_at DESC LIMIT 1",
+      assignment.id,
+    );
+    if (active) {
+      json(res, 200, { session: sessionJson(active, activity), resumed: true });
+      return;
+    }
+
+    const definition = definitionFromRow(activity);
+    const steps = stepsForDefinition(definition);
+    if (steps.length === 0) throw badRequest('empty_activity', 'The activity has no items');
+
+    const id = uid();
+    const timestamp = now();
+    const code = generateLiveCode();
+    run(
+      'INSERT INTO live_sessions (id, activity_id, assignment_id, owner_id, code, status, steps, current_step, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
+      id, activity.id, assignment.id, user.id, code, 'lobby', JSON.stringify(steps), 0, timestamp, timestamp,
+    );
+    const session = one('SELECT * FROM live_sessions WHERE id = ?', id);
+    json(res, 201, { session: sessionJson(session, activity), resumed: false });
+  });
+
+  // -------------------------------------------------------------------------
+  // Public: session info (join screen)
+  // -------------------------------------------------------------------------
+  router.get('/api/live/participant/stream', async (req, res, params, url) => {
+    const { participant, session, activity } = liveParticipantAuth(req, url);
+    sseOpen(res);
+    sseSend(res, { type: 'snapshot', at: now(), ...studentPayload(participant, session, activity) });
+    const unsubscribe = subscribe(studentChannel(session.id), res);
+    const ping = setInterval(() => sseSend(res, { type: 'ping', t: Date.now() }), 25000);
+    if (typeof ping.unref === 'function') ping.unref();
+    let closed = false;
+    const cleanup = () => {
+      if (closed) return;
+      closed = true;
+      clearInterval(ping);
+      unsubscribe();
+    };
+    req.on('close', cleanup);
+    req.on('error', cleanup);
+    res.on('close', cleanup);
+  });
+
+  router.get('/api/live/participant', async (req, res) => {
+    const { participant, session, activity } = liveParticipantAuth(req);
+    run('UPDATE live_participants SET last_seen_at = ? WHERE id = ?', now(), participant.id);
+    json(res, 200, studentPayload(participant, session, activity));
+  });
+
+  router.post('/api/live/join', async (req, res) => {
+    assertSameOrigin(req);
+    const ip = clientIp(req, false);
+    checkRateLimit(`livejoin:${ip || 'unknown'}`, JOIN_LIMIT_PER_IP);
+    const body = await readJson(req, 16 * 1024);
+
+    const session = findSessionByCode(body.code);
+    if (!session) throw notFound('invalid_code');
+    if (session.status === 'done') throw conflict('session_done', 'This live session has ended');
+    const activity = sessionActivity(session);
+    if (!activity) throw notFound('activity_not_found');
+
+    let name = typeof body.name === 'string' ? body.name.trim() : '';
+    if (!name) throw badRequest('name_required', 'Please enter your name');
+    if (name.length > 80) throw badRequest('invalid_name', 'Name must be at most 80 characters');
+
+    // Name rejoin: same name + in_progress → same participant, fresh token.
+    let participant = one(
+      `SELECT * FROM live_participants WHERE session_id = ? AND status = 'in_progress' AND lower(name) = lower(?)
+       ORDER BY joined_at DESC LIMIT 1`,
+      session.id,
+      name,
+    );
+    let resumed = false;
+    let token = null;
+    if (participant) {
+      token = newParticipantToken();
+      run('UPDATE live_participants SET token_hash = ?, last_seen_at = ? WHERE id = ?', tokenHash(token), now(), participant.id);
+      participant = one('SELECT * FROM live_participants WHERE id = ?', participant.id);
+      resumed = true;
+    } else {
+      token = newParticipantToken();
+      const id = uid();
+      const timestamp = now();
+      const maxScore = activityStats(definitionFromRow(activity)).maxScore;
+      run(
+        'INSERT INTO live_participants (id, session_id, name, token_hash, status, joined_at, last_seen_at, score, max_score) VALUES (?,?,?,?,?,?,?,?,?)',
+        id, session.id, name, tokenHash(token), 'in_progress', timestamp, timestamp, 0, maxScore,
+      );
+      participant = one('SELECT * FROM live_participants WHERE id = ?', id);
+    }
+    publish(teacherChannel(session.id), {
+      type: 'participant',
+      at: now(),
+      participant: participantJson(participant),
+      stats: statsFor(session, activity),
+    });
+    json(res, 200, { token, resumed, ...studentPayload(participant, session, activity) });
+  });
+
+  // -------------------------------------------------------------------------
+  // Student: save one response (only items of the current step are accepted)
+  // -------------------------------------------------------------------------
+  router.put('/api/live/participant/responses/:itemId', async (req, res, params) => {
+    assertSameOrigin(req);
+    const { participant, session, activity } = liveParticipantAuth(req);
+    checkRateLimit(`livesave:${tokenHash(req.headers['x-live-token'] || '')}`, SAVE_LIMIT_PER_TOKEN);
+    const body = await readJson(req, 256 * 1024);
+
+    if (session.status !== 'live') throw conflict('not_live', 'The live session is not running');
+    if (participant.status !== 'in_progress') throw conflict('attempt_submitted', 'You have already submitted');
+
+    const step = currentStep(session);
+    if (!step || !step.itemIds.includes(String(params.itemId))) {
+      throw conflict('item_locked', 'This task is not on the current page');
+    }
+    const definition = definitionFromRow(activity);
+    const rawItem = definition.items.find((item) => item.id === String(params.itemId));
+    if (!rawItem) throw notFound('item_not_found');
+    const module = getType(rawItem.type);
+    if (!module || !itemIsScoreable(rawItem)) throw badRequest('invalid_response', 'This item does not accept a response');
+    const item = module.normalizeItem(rawItem);
+
+    let canonical;
+    try {
+      canonical = module.normalizeResponse(item, body.response === undefined ? {} : body.response);
+    } catch (error) {
+      throw new HttpError(400, 'invalid_response', error && error.message ? error.message : 'Invalid response');
+    }
+    const scored = module.score(item, canonical);
+    const updatedAt = now();
+    const existing = one('SELECT * FROM live_responses WHERE participant_id = ? AND item_id = ?', participant.id, item.id);
+    if (existing) {
+      run(
+        'UPDATE live_responses SET response = ?, auto_score = ?, max_score = ?, correct = ?, updated_at = ? WHERE id = ?',
+        JSON.stringify(canonical), scored.autoScore, scored.maxScore, scored.correct ? 1 : 0, updatedAt, existing.id,
+      );
+    } else {
+      run(
+        'INSERT INTO live_responses (id, session_id, participant_id, item_id, response, auto_score, max_score, correct, updated_at) VALUES (?,?,?,?,?,?,?,?,?)',
+        uid(), session.id, participant.id, item.id, JSON.stringify(canonical), scored.autoScore, scored.maxScore, scored.correct ? 1 : 0, updatedAt,
+      );
+    }
+    // Recompute participant totals across the whole session.
+    const rows = all('SELECT auto_score FROM live_responses WHERE participant_id = ?', participant.id);
+    const score = roundScore(rows.reduce((sum, row) => sum + (Number(row.auto_score) || 0), 0));
+    const maxScore = activityStats(definition).maxScore;
+    run('UPDATE live_participants SET score = ?, max_score = ?, last_seen_at = ? WHERE id = ?', score, maxScore, updatedAt, participant.id);
+
+    const stored = one('SELECT * FROM live_responses WHERE participant_id = ? AND item_id = ?', participant.id, item.id);
+    publish(studentChannel(session.id), {
+      type: 'response',
+      participantId: participant.id,
+      itemId: item.id,
+      result: { correct: !!stored.correct, autoScore: roundScore(stored.auto_score), maxScore: roundScore(stored.max_score) },
+    });
+    broadcastStats(session, activity);
+    json(res, 200, {
+      saved: true,
+      result: { correct: !!stored.correct, autoScore: roundScore(stored.auto_score), maxScore: roundScore(stored.max_score) },
+      score,
+      maxScore,
+    });
+  });
+
+  router.post('/api/live/participant/submit', async (req, res) => {
+    assertSameOrigin(req);
+    const { participant, session, activity } = liveParticipantAuth(req);
+    const body = await readJson(req, 16 * 1024);
+    if (participant.status !== 'in_progress') throw conflict('attempt_submitted', 'You have already submitted');
+    if (body.confirm !== true) throw badRequest('confirmation_required', 'Submit requires { "confirm": true }');
+    run("UPDATE live_participants SET status = 'submitted', submitted_at = ?, last_seen_at = ? WHERE id = ?", now(), now(), participant.id);
+    const fresh = one('SELECT * FROM live_participants WHERE id = ?', participant.id);
+    publish(teacherChannel(session.id), { type: 'participant', at: now(), participant: participantJson(fresh), stats: statsFor(session, activity) });
+    json(res, 200, { submitted: true, participant: participantJson(fresh) });
+  });
+
+  // -------------------------------------------------------------------------
+  // Public: session info for the join screen (no participant data)
+  // -------------------------------------------------------------------------
+  router.get('/api/live/:code', async (req, res, params) => {
+    const session = findSessionByCode(params.code);
+    if (!session) throw notFound('invalid_code');
+    const activity = sessionActivity(session);
+    if (!activity) throw notFound('activity_not_found');
+    json(res, 200, { session: sessionJson(session, activity) });
+  });
+
+  // -------------------------------------------------------------------------
+  // Teacher: full state + SSE stream
+  // -------------------------------------------------------------------------
+  router.get('/api/live/:code/teacher', async (req, res, params) => {
+    const { session, activity } = requireOwnedSession(req, params.code);
+    const definition = definitionFromRow(activity);
+    json(res, 200, {
+      session: sessionJson(session, activity),
+      steps: stepsOf(session).map((step, index) => ({ id: step.id, title: step.title, index, itemCount: step.itemIds.length })),
+      stats: statsFor(session, activity),
+      players: statsFor(session, activity).participants,
+      definition: { title: definition.title, itemCount: definition.items.length, maxScore: activityStats(definition).maxScore },
+    });
+  });
+
+  router.get('/api/live/:code/stream', async (req, res, params) => {
+    const { session, activity } = requireOwnedSession(req, params.code);
+    sseOpen(res);
+    sseSend(res, {
+      type: 'snapshot',
+      at: now(),
+      session: sessionJson(session, activity),
+      steps: stepsOf(session).map((step, index) => ({ id: step.id, title: step.title, index, itemCount: step.itemIds.length })),
+      stats: statsFor(session, activity),
+    });
+    const unsubscribe = subscribe(teacherChannel(session.id), res);
+    const ping = setInterval(() => sseSend(res, { type: 'ping', t: Date.now() }), 25000);
+    if (typeof ping.unref === 'function') ping.unref();
+    let closed = false;
+    const cleanup = () => {
+      if (closed) return;
+      closed = true;
+      clearInterval(ping);
+      unsubscribe();
+    };
+    req.on('close', cleanup);
+    req.on('error', cleanup);
+    res.on('close', cleanup);
+  });
+
+  // -------------------------------------------------------------------------
+  // Teacher: controls (start / next / prev / restart / end)
+  // -------------------------------------------------------------------------
+  router.post('/api/live/:code/control', async (req, res, params) => {
+    assertSameOrigin(req);
+    const { session, activity } = requireOwnedSession(req, params.code);
+    const body = await readJson(req, 16 * 1024);
+    const action = String(body.action || '');
+    const steps = stepsOf(session);
+    const timestamp = now();
+
+    if (action === 'start') {
+      run("UPDATE live_sessions SET status = 'live', current_step = 0, updated_at = ? WHERE id = ?", timestamp, session.id);
+    } else if (action === 'next' || action === 'prev') {
+      if (session.status !== 'live') throw conflict('not_live', 'Start the session first');
+      const delta = action === 'next' ? 1 : -1;
+      const next = Math.min(Math.max(Number(session.current_step) + delta, 0), Math.max(steps.length - 1, 0));
+      run('UPDATE live_sessions SET current_step = ?, updated_at = ? WHERE id = ?', next, timestamp, session.id);
+    } else if (action === 'restart') {
+      tx(() => {
+        run('DELETE FROM live_responses WHERE session_id = ?', session.id);
+        run("UPDATE live_participants SET score = 0, status = 'in_progress', submitted_at = NULL WHERE session_id = ?", session.id);
+        run("UPDATE live_sessions SET status = 'live', current_step = 0, updated_at = ? WHERE id = ?", timestamp, session.id);
+      });
+    } else if (action === 'end') {
+      run("UPDATE live_sessions SET status = 'done', updated_at = ? WHERE id = ?", timestamp, session.id);
+      const fresh = one('SELECT * FROM live_sessions WHERE id = ?', session.id);
+      publish(studentChannel(session.id), { type: 'done', at: now(), session: sessionJson(fresh, activity) });
+      publish(teacherChannel(session.id), { type: 'session', at: now(), session: sessionJson(fresh, activity), stats: statsFor(fresh, activity) });
+      json(res, 200, { session: sessionJson(fresh, activity) });
+      return;
+    } else {
+      throw badRequest('invalid_action', 'action must be start, next, prev, restart or end');
+    }
+
+    const fresh = one('SELECT * FROM live_sessions WHERE id = ?', session.id);
+    broadcastStep(fresh, activity);
+    json(res, 200, { session: sessionJson(fresh, activity), step: stepMeta(currentStep(fresh)) });
+  });
+
+  // -------------------------------------------------------------------------
+  // Teacher: audio broadcast (play / pause / replay for all students)
+  // -------------------------------------------------------------------------
+  router.post('/api/live/:code/audio', async (req, res, params) => {
+    assertSameOrigin(req);
+    const { session } = requireOwnedSession(req, params.code);
+    const body = await readJson(req, 16 * 1024);
+    const action = String(body.action || '');
+    if (!['play', 'pause', 'replay'].includes(action)) {
+      throw badRequest('invalid_action', 'action must be play, pause or replay');
+    }
+    const itemId = body.itemId ? String(body.itemId) : null;
+    publish(studentChannel(session.id), { type: 'audio', action, itemId, at: Date.now() });
+    json(res, 200, { broadcast: true, action, itemId });
+  });
+
+  // -------------------------------------------------------------------------
+  // Teacher: delete session
+  // -------------------------------------------------------------------------
+  router.delete('/api/live/:code', async (req, res, params) => {
+    assertSameOrigin(req);
+    const { session } = requireOwnedSession(req, params.code);
+    run('DELETE FROM live_sessions WHERE id = ?', session.id);
+    noContent(res);
+  });
+}

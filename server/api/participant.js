@@ -2,8 +2,8 @@
 // Server-authoritative grading: every save re-scores from the canonical response
 // with the shared scorers. Student payloads are built from sanitizeActivity().
 import { config } from '../config.js';
-import { all, now, one, run, uid } from '../db.js';
-import { requireParticipantAuth, tokenHash } from './_helpers.js';
+import { all, now, one, run, tx, uid } from '../db.js';
+import { isPageUnlocked, pageResultsFor, requireParticipantAuth, tokenHash } from './_helpers.js';
 import {
   assertSameOrigin,
   badRequest,
@@ -16,7 +16,7 @@ import {
   readJson,
 } from '../lib/http.js';
 import { touchPresence } from '../lib/events.js';
-import { activityStats, itemIsScoreable } from '../../shared/activity.js';
+import { activityStats, itemIsScoreable, pageOfItem } from '../../shared/activity.js';
 import { getType } from '../../shared/items/index.js';
 import {
   definitionFromRow,
@@ -33,6 +33,42 @@ import {
   settingsFor,
   timeLimitInfo,
 } from './_helpers.js';
+
+/** Full student payload shared by join / resume / redo (pages included). */
+function fullPayload(participantRow, assignmentRow, activityRow) {
+  const sanitized = sanitizedActivityFor(assignmentRow, activityRow);
+  const settings = settingsFor(assignmentRow, definitionFromRow(activityRow));
+  return {
+    participant: {
+      id: participantRow.id,
+      name: participantRow.name,
+      status: participantRow.status,
+      score: roundScore(participantRow.score),
+      maxScore: roundScore(participantRow.max_score),
+      startedAt: participantRow.started_at,
+      submittedAt: participantRow.submitted_at || null,
+    },
+    assignment: {
+      code: assignmentRow.code,
+      title: assignmentRow.title,
+      template: activityRow.template,
+      locale: activityRow.locale,
+      settings,
+      status: assignmentRow.status,
+    },
+    activity: {
+      title: sanitized.title,
+      description: sanitized.description,
+      settings: sanitized.settings,
+      items: sanitized.items,
+      pages: sanitized.pages || null,
+    },
+    responses: responsesFor(participantRow.id),
+    flags: participantFlags(participantRow),
+    pageResults: pageResultsFor(participantRow.id),
+    class: classLinkForParticipant(participantRow),
+  };
+}
 import {
   classLinkForParticipant,
   classParticipantByToken,
@@ -218,6 +254,27 @@ export function register(router) {
       }
     }
 
+    // Name-based rejoin: an anonymous in-progress attempt with the same name
+    // resumes instead of starting a second one (fresh token, same participant —
+    // tokens are stored hashed, so a new raw token is minted for the row).
+    if (name && settings.nameRejoin !== false && !student) {
+      const existing = one(
+        `SELECT * FROM participants WHERE assignment_id = ? AND status = 'in_progress' AND student_id IS NULL AND lower(name) = lower(?)
+         ORDER BY started_at DESC LIMIT 1`,
+        assignment.id,
+        name,
+      );
+      if (existing) {
+        const resumeToken = newParticipantToken();
+        run('UPDATE participants SET token_hash = ?, last_seen_at = ? WHERE id = ?', tokenHash(resumeToken), now(), existing.id);
+        const fresh = one('SELECT * FROM participants WHERE id = ?', existing.id);
+        touchPresence(fresh.id, assignment.id);
+        publishParticipantEvent(assignment, activity, fresh, 'joined');
+        json(res, 200, { participantToken: resumeToken, resumed: true, ...fullPayload(fresh, assignment, activity) });
+        return;
+      }
+    }
+
     const rawToken = newParticipantToken();
     const id = uid();
     const timestamp = now();
@@ -246,26 +303,12 @@ export function register(router) {
     touchPresence(id, assignment.id);
     publishParticipantEvent(assignment, activity, participant, 'joined');
 
-    const sanitized = sanitizedActivityFor(assignment, activity);
+    const payload = fullPayload(participant, assignment, activity);
     json(res, 200, {
       participantToken: rawToken,
-      participant: { id: participant.id, name: participant.name, username: student ? student.username : null },
-      assignment: {
-        code: assignment.code,
-        title: assignment.title,
-        template: activity.template,
-        locale: activity.locale,
-        settings,
-      },
-      activity: {
-        title: sanitized.title,
-        description: sanitized.description,
-        settings: sanitized.settings,
-        items: sanitized.items,
-      },
-      responses: [],
-      flags: [],
-      class: classLinkForParticipant(one('SELECT * FROM participants WHERE id = ?', id)),
+      resumed: false,
+      ...payload,
+      participant: { ...payload.participant, username: student ? student.username : null },
     });
   });
 
@@ -288,35 +331,7 @@ export function register(router) {
       current = one('SELECT * FROM participants WHERE id = ?', current.id);
     }
 
-    const sanitized = sanitizedActivityFor(assignment, activity);
-    json(res, 200, {
-      participant: {
-        id: current.id,
-        name: current.name,
-        status: current.status,
-        score: roundScore(current.score),
-        maxScore: roundScore(current.max_score),
-        startedAt: current.started_at,
-        submittedAt: current.submitted_at || null,
-      },
-      assignment: {
-        code: assignment.code,
-        title: assignment.title,
-        template: activity.template,
-        locale: activity.locale,
-        settings,
-        status: assignment.status,
-      },
-      activity: {
-        title: sanitized.title,
-        description: sanitized.description,
-        settings: sanitized.settings,
-        items: sanitized.items,
-      },
-      responses: responsesFor(current.id),
-      flags: participantFlags(current),
-      class: classLinkForParticipant(current),
-    });
+    json(res, 200, fullPayload(current, assignment, activity));
   });
 
   // -------------------------------------------------------------------------
@@ -347,6 +362,14 @@ export function register(router) {
 
     const rawItem = definition.items.find((item) => item.id === String(params.itemId));
     if (!rawItem) throw notFound('item_not_found');
+    // Paged sequential worksheets: only items of the unlocked page accept responses.
+    const pages = definition.pages;
+    if (Array.isArray(pages) && pages.length > 0 && settings.pagesMode === 'sequential') {
+      const page = pageOfItem(pages, rawItem.id);
+      if (page && !isPageUnlocked(pages, pageResultsFor(participant.id), page.id)) {
+        throw new HttpError(409, 'page_locked', 'This page is locked — finish the previous pages first');
+      }
+    }
     const module = getType(rawItem.type);
     // text blocks become scoreable when they contain <<gap>> markers
     if (!module || !itemIsScoreable(rawItem)) {
@@ -501,6 +524,111 @@ export function register(router) {
         maxScore: roundScore(fresh.max_score),
       },
     });
+  });
+
+  // -------------------------------------------------------------------------
+  // Page submit (paged worksheets, sequential mode): scores one page and
+  // decides pass/redo. Passed = all page items answered OR >= pageMinPercent.
+  // -------------------------------------------------------------------------
+  router.post('/api/participant/pages/:pageId/submit', async (req, res, params) => {
+    assertSameOrigin(req);
+    const { participant, assignment, activity } = requireParticipantAuth(req);
+    checkRateLimit(`pagesubmit:${participantTokenKey(req)}`, 20);
+    await readSmallJson(req, 16 * 1024);
+
+    if (participant.status !== 'in_progress') throw conflict('attempt_submitted', 'This attempt has already been submitted');
+    if (assignment.status !== 'open') throw conflict('assignment_closed', 'This assignment is closed');
+
+    const definition = definitionFromRow(activity);
+    const settings = settingsFor(assignment, definition);
+    const pages = definition.pages;
+    if (!Array.isArray(pages) || pages.length === 0) throw badRequest('no_pages', 'This worksheet has no pages');
+
+    const pageIndex = pages.findIndex((page) => page.id === String(params.pageId));
+    if (pageIndex === -1) throw notFound('page_not_found');
+    const page = pages[pageIndex];
+    if (settings.pagesMode === 'sequential' && !isPageUnlocked(pages, pageResultsFor(participant.id), page.id)) {
+      throw new HttpError(409, 'page_locked', 'Finish the previous pages first');
+    }
+
+    const byId = new Map(definition.items.map((item) => [item.id, item]));
+    const scoreable = page.itemIds.map((itemId) => byId.get(itemId)).filter((item) => item && itemIsScoreable(item));
+    const rows = all('SELECT * FROM responses WHERE participant_id = ?', participant.id);
+    const byItem = new Map(rows.map((row) => [row.item_id, row]));
+
+    let correct = 0;
+    let answered = 0;
+    const total = scoreable.length;
+    for (const item of scoreable) {
+      const row = byItem.get(item.id);
+      if (row) {
+        answered += 1;
+        if (row.correct) correct += 1;
+      }
+    }
+    const wrong = Math.max(0, total - correct);
+    const percent = total > 0 ? roundScore((correct / total) * 100) : 0;
+    const minPercent = Number.isFinite(Number(settings.pageMinPercent)) ? Number(settings.pageMinPercent) : 80;
+    const passed = total > 0 && (answered === total || percent >= minPercent);
+
+    const submittedAt = now();
+    const existing = one('SELECT id FROM page_results WHERE participant_id = ? AND page_id = ?', participant.id, page.id);
+    if (existing) {
+      run(
+        'UPDATE page_results SET correct = ?, wrong = ?, answered = ?, total = ?, percent = ?, passed = ?, submitted_at = ? WHERE id = ?',
+        correct, wrong, answered, total, percent, passed ? 1 : 0, submittedAt, existing.id,
+      );
+    } else {
+      run(
+        'INSERT INTO page_results (id, assignment_id, participant_id, page_id, correct, wrong, answered, total, percent, passed, submitted_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+        uid(), assignment.id, participant.id, page.id, correct, wrong, answered, total, percent, passed ? 1 : 0, submittedAt,
+      );
+    }
+
+    const results = pageResultsFor(participant.id);
+    const allPassed = pages.every((entry) => results.some((row) => row.pageId === entry.id && row.passed));
+    const nextPageId = pageIndex + 1 < pages.length ? pages[pageIndex + 1].id : null;
+    json(res, 200, {
+      pageId: page.id,
+      correct,
+      wrong,
+      answered,
+      total,
+      percent,
+      minPercent,
+      passed,
+      nextPageId,
+      allPagesDone: allPassed,
+      pageResults: results,
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // Redo (paged worksheets, sequential mode): wipes ALL responses and page
+  // results of this attempt — the whole worksheet starts blank again.
+  // -------------------------------------------------------------------------
+  router.post('/api/participant/redo', async (req, res) => {
+    assertSameOrigin(req);
+    const { participant, assignment, activity } = requireParticipantAuth(req);
+    await readSmallJson(req, 16 * 1024);
+
+    const definition = definitionFromRow(activity);
+    const settings = settingsFor(assignment, definition);
+    if (!Array.isArray(definition.pages) || definition.pages.length === 0) {
+      throw badRequest('no_pages', 'This worksheet has no pages');
+    }
+    if (settings.pagesMode !== 'sequential') throw conflict('not_sequential', 'Only sequential paged worksheets can be redone');
+    if (participant.status !== 'in_progress') throw conflict('attempt_submitted', 'This attempt has already been submitted');
+    if (assignment.status !== 'open') throw conflict('assignment_closed', 'This assignment is closed');
+
+    const maxScore = activityStats(definition).maxScore;
+    tx(() => {
+      run('DELETE FROM responses WHERE participant_id = ?', participant.id);
+      run('DELETE FROM page_results WHERE participant_id = ?', participant.id);
+      run('UPDATE participants SET score = 0, max_score = ?, last_seen_at = ? WHERE id = ?', maxScore, now(), participant.id);
+    });
+    const fresh = one('SELECT * FROM participants WHERE id = ?', participant.id);
+    json(res, 200, { redone: true, ...fullPayload(fresh, assignment, activity) });
   });
 
   // -------------------------------------------------------------------------

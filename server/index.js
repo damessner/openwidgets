@@ -23,6 +23,7 @@ import { register as registerAssignments } from './api/assignments.js';
 import { register as registerClasses } from './api/classes.js';
 import { register as registerGrading } from './api/grading.js';
 import { register as registerParticipant } from './api/participant.js';
+import { register as registerLive } from './api/live.js';
 
 initDb();
 const adminSeeded = seedAdmin();
@@ -52,6 +53,7 @@ registerActivities(router);
 registerAssignments(router);
 registerClasses(router);
 registerParticipant(router);
+registerLive(router);
 registerGrading(router);
 registerAdmin(router);
 registerAssets(router);
@@ -206,6 +208,7 @@ router.get('/teacher/preview', pageHandler('teacher/preview.html'));
 router.get('/teacher/*', pageHandler('teacher/index.html'));
 router.get('/a/:code', pageHandler('student.html'));
 router.get('/c/:code', pageHandler('student.html'));
+router.get('/l/:code', pageHandler('live.html'));
 
 // ---------------------------------------------------------------------------
 // Request handling

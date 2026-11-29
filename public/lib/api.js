@@ -241,6 +241,7 @@ const ERROR_MESSAGE_KEYS = {
   invalid_name: 'errors.invalid_name',
   class_required: 'errors.class_required',
   item_locked: 'errors.item_locked',
+  page_locked: 'errors.page_locked',
   invalid_class_token: 'errors.invalid_class_token',
   class_empty: 'errors.class_empty',
   not_in_class: 'errors.not_in_class',

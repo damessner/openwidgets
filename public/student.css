@@ -644,6 +644,31 @@ body.student-page {
   flex: none;
 }
 
+/* ---------------------------------------------------------------- paged worksheet (sequential pages) */
+
+.student-page-head {
+  margin-bottom: var(--space-3);
+}
+
+.student-page-banner {
+  margin-bottom: var(--space-3);
+  border-left: 4px solid var(--success);
+}
+
+.student-page-banner-failed {
+  border-left-color: var(--danger);
+}
+
+.student-page-banner p {
+  margin-bottom: 4px;
+}
+
+/* ---------------------------------------------------------------- live worksheet (/l/:code) */
+
+.live-step-head {
+  margin-bottom: var(--space-3);
+}
+
 /* ---------------------------------------------------------------- result screen */
 
 .student-result {

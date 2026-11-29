@@ -702,3 +702,66 @@ export function slugify(value) {
 export function shortItemId() {
   return shortId('it');
 }
+
+// ---------------------------------------------------------------------------
+// Pages (worksheet sections) + live sessions
+// ---------------------------------------------------------------------------
+
+export function generateLiveCode() {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    const code = randomCode();
+    if (!one('SELECT id FROM live_sessions WHERE code = ?', code)) return code;
+  }
+  throw new HttpError(500, 'internal_error', 'Could not generate a live session code');
+}
+
+/** Stored page results of one participant (sequential unlock state). */
+export function pageResultsFor(participantId) {
+  return all('SELECT * FROM page_results WHERE participant_id = ? ORDER BY submitted_at ASC', participantId).map((row) => ({
+    pageId: row.page_id,
+    correct: Number(row.correct) || 0,
+    wrong: Number(row.wrong) || 0,
+    answered: Number(row.answered) || 0,
+    total: Number(row.total) || 0,
+    percent: roundScore(row.percent),
+    passed: !!row.passed,
+    submittedAt: row.submitted_at,
+  }));
+}
+
+/** True when every page before `pageId` has a passed result (sequential mode). */
+export function isPageUnlocked(pages, pageResults, pageId) {
+  if (!Array.isArray(pages)) return true;
+  const index = pages.findIndex((page) => page.id === pageId);
+  if (index <= 0) return true;
+  const passed = new Set((pageResults || []).filter((row) => row.passed).map((row) => row.pageId));
+  return pages.slice(0, index).every((page) => passed.has(page.id));
+}
+
+/** Index of the first page without a passed result (where the student continues). */
+export function currentPageIndex(pages, pageResults) {
+  if (!Array.isArray(pages) || pages.length === 0) return 0;
+  const passed = new Set((pageResults || []).filter((row) => row.passed).map((row) => row.pageId));
+  const index = pages.findIndex((page) => !passed.has(page.id));
+  return index === -1 ? pages.length - 1 : index;
+}
+
+/**
+ * Live-mode steps: one step per page when the worksheet has pages, otherwise
+ * one step per item (frozen into the session row at creation).
+ */
+export function stepsForDefinition(definition) {
+  const items = (definition && definition.items) || [];
+  if (Array.isArray(definition && definition.pages) && definition.pages.length > 0) {
+    return definition.pages.map((page, index) => ({
+      id: page.id,
+      title: page.title || `Page ${index + 1}`,
+      itemIds: page.itemIds.slice(),
+    }));
+  }
+  return items.map((item, index) => ({
+    id: item.id,
+    title: String(item.stem || '').trim().slice(0, 80) || `Task ${index + 1}`,
+    itemIds: [item.id],
+  }));
+}

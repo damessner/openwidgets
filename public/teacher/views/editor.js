@@ -43,6 +43,10 @@ function defaultSettings() {
     warnUnanswered: true,
     timeLimitMinutes: null,
     requireName: true,
+    practice: false,
+    pagesMode: 'free',
+    pageMinPercent: 80,
+    nameRejoin: true,
     accessibility: { tts: true, starQuestions: true, fontScale: true },
   };
 }
@@ -81,6 +85,7 @@ export async function mount(root, ctx) {
       locale: getLocale(),
       settings: defaultSettings(),
       items: [],
+      pages: null,
     },
     selectedItemId: null,
     collapsed: new Set(),
@@ -122,6 +127,7 @@ export async function mount(root, ctx) {
   let previewHost = null;
   let previewInfoHost = null;
   let settingsHost = null;
+  let pagesHost = null;
 
   ctx.onLocaleChange(() => {
     if (!disposed) renderAll();
@@ -145,6 +151,9 @@ export async function mount(root, ctx) {
       locale: activity.locale || definition.locale || getLocale(),
       settings,
       items: (Array.isArray(definition.items) ? definition.items : []).map(normalizeItemForEditor),
+      pages: Array.isArray(definition.pages)
+        ? definition.pages.map((page) => ({ id: page.id, title: page.title || '', itemIds: [...(page.itemIds || [])] }))
+        : null,
     };
     for (const item of state.doc.items) {
       if (!isScoreableType(item.type)) item.points = 0;
@@ -226,6 +235,7 @@ export async function mount(root, ctx) {
       locale: doc.locale,
       settings: doc.settings,
       items: doc.items,
+      pages: Array.isArray(doc.pages) && doc.pages.length > 0 ? doc.pages : null,
     };
     return {
       title: doc.title,
@@ -1197,8 +1207,111 @@ export async function mount(root, ctx) {
     settingsHost = h('div.settings-body');
     settingsCard.appendChild(settingsHost);
     sideHost.appendChild(settingsCard);
+
+    const pagesCard = h('div.card.compact.settings-card');
+    pagesCard.appendChild(h('div.card-header', h('div', h('h2.card-title', t('teacher.pages_title')))));
+    pagesHost = h('div.settings-body');
+    pagesCard.appendChild(pagesHost);
+    sideHost.appendChild(pagesCard);
     renderSettings();
+    renderPages();
     renderPreview();
+  }
+
+  /** Pages panel: manual grouping of items into sequential pages. */
+  function renderPages() {
+    if (!pagesHost) return;
+    clear(pagesHost);
+    const doc = state.doc;
+    if (!Array.isArray(doc.pages)) doc.pages = null;
+    const pages = doc.pages;
+
+    if (!pages) {
+      const enableBtn = h('button.btn.btn-sm.btn-secondary', { type: 'button' }, t('teacher.pages_enable'));
+      enableBtn.addEventListener('click', () => {
+        doc.pages = [{ id: `pg${Date.now().toString(36)}`, title: t('teacher.page_default_title'), itemIds: doc.items.map((item) => item.id) }];
+        renderPages();
+        scheduleChange();
+      });
+      pagesHost.appendChild(h('p.small.muted.mb-2', t('teacher.pages_disabled_hint')));
+      pagesHost.appendChild(enableBtn);
+      return;
+    }
+
+    // Page list: title + delete
+    for (const page of pages) {
+      const titleInput = h('input.input.input-sm', {
+        type: 'text',
+        maxlength: 200,
+        value: page.title || '',
+        placeholder: t('teacher.page_title_placeholder'),
+        on: {
+          input: (event) => {
+            page.title = event.target.value;
+            scheduleChange();
+          },
+        },
+      });
+      const delBtn = h('button.btn.btn-sm.btn-ghost', { type: 'button', title: t('teacher.page_delete') }, h('span', { html: icon('trash', { size: 15 }) }));
+      delBtn.addEventListener('click', () => {
+        const index = pages.indexOf(page);
+        if (index >= 0) pages.splice(index, 1);
+        if (pages.length === 0) doc.pages = null;
+        renderPages();
+        scheduleChange();
+      });
+      pagesHost.appendChild(
+        h('div.row.gap-2.items-center.mb-2', [
+          h('span.badge.badge-primary', { text: `${t('teacher.page_label')} ${pages.indexOf(page) + 1}` }),
+          h('div.grow', titleInput),
+          delBtn,
+        ]),
+      );
+    }
+    const addBtn = h('button.btn.btn-sm.btn-secondary', { type: 'button' }, h('span', { html: icon('plus', { size: 15 }) }), ` ${t('teacher.page_add')}`);
+    addBtn.addEventListener('click', () => {
+      pages.push({ id: `pg${Date.now().toString(36)}${pages.length}`, title: t('teacher.page_default_title'), itemIds: [] });
+      renderPages();
+      scheduleChange();
+    });
+    pagesHost.appendChild(h('div.mb-2', addBtn));
+
+    // Item → page assignment (one select per item)
+    pagesHost.appendChild(h('p.label.mb-1', t('teacher.pages_assign')));
+    const inPage = new Map();
+    for (const page of pages) {
+      for (const itemId of page.itemIds) inPage.set(itemId, page.id);
+    }
+    for (const item of doc.items) {
+      const label = `${doc.items.indexOf(item) + 1}. ${itemTypeLabelForEditor(item)}`;
+      const select = h(
+        'select.select.select-sm',
+        {
+          on: {
+            change: (event) => {
+              const pageId = event.target.value || null;
+              for (const page of pages) {
+                page.itemIds = page.itemIds.filter((id) => id !== item.id);
+              }
+              if (pageId) {
+                const page = pages.find((entry) => entry.id === pageId);
+                if (page) page.itemIds.push(item.id);
+              }
+              scheduleChange();
+            },
+          },
+        },
+        h('option', { value: '', selected: !inPage.has(item.id) }, t('teacher.page_none')),
+        ...pages.map((page) => h('option', { value: page.id, selected: inPage.get(item.id) === page.id }, `${t('teacher.page_label')} ${pages.indexOf(page) + 1}${page.title ? `: ${page.title}` : ''}`)),
+      );
+      pagesHost.appendChild(h('div.row.gap-2.items-center.mb-1', [h('span.small.grow', { text: label, title: String(item.stem || '').slice(0, 120) }), select]));
+    }
+    pagesHost.appendChild(h('p.help', t('teacher.pages_cover_hint')));
+  }
+
+  function itemTypeLabelForEditor(item) {
+    const stem = String(item.stem || '').trim().replace(/\s+/g, ' ').slice(0, 60);
+    return `${item.type}${stem ? ` — ${stem}` : ''}`;
   }
 
   function renderSettings() {
@@ -1239,6 +1352,54 @@ export async function mount(root, ctx) {
         switchRow('warnUnanswered', 'Bei offenen Fragen warnen', 'Warn about unanswered questions'),
         switchRow('requireName', 'Namen verlangen', 'Require name'),
         switchRow('practice', 'Übungsmodus (nicht gewertet)', 'Practice mode (not graded)', t('teacher.setting_practice_help')),
+        switchRow('nameRejoin', 'Erneut mit gleichem Namen fortsetzen', 'Resume when joining again with the same name', t('teacher.setting_name_rejoin_help')),
+      ),
+    );
+
+    // Pages (sequential worksheet sections) -----------------------------------
+    const pagesModeSwitch = h('input', {
+      type: 'checkbox',
+      checked: settings.pagesMode === 'sequential',
+      on: {
+        change: (event) => {
+          settings.pagesMode = event.target.checked ? 'sequential' : 'free';
+          renderSettings();
+          scheduleChange();
+        },
+      },
+    });
+    const minPctId = 'page-min-percent';
+    const minPctInput = h('input.input.input-sm', {
+      id: minPctId,
+      type: 'number',
+      min: 0,
+      max: 100,
+      step: 5,
+      value: String(settings.pageMinPercent === undefined || settings.pageMinPercent === null ? 80 : settings.pageMinPercent),
+      disabled: settings.pagesMode !== 'sequential',
+      on: {
+        input: (event) => {
+          const parsed = Number(event.target.value);
+          settings.pageMinPercent = Number.isFinite(parsed) ? Math.min(100, Math.max(0, Math.round(parsed))) : 80;
+          scheduleChange();
+        },
+      },
+    });
+    settingsHost.appendChild(
+      h(
+        'div.settings-group',
+        h(
+          'label.switch.setting-row',
+          pagesModeSwitch,
+          h('span.track', { 'aria-hidden': 'true' }),
+          h('span.setting-text', h('span.small', t('teacher.pages_mode')), h('span.tiny.muted.setting-help', t('teacher.pages_mode_help'))),
+        ),
+        h(
+          'div.field.field-sm.mb-0',
+          h('label.label', { for: minPctId }, t('teacher.page_min_percent')),
+          minPctInput,
+          h('p.help', t('teacher.page_min_percent_help')),
+        ),
       ),
     );
 

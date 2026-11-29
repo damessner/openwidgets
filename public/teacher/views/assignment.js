@@ -537,6 +537,25 @@ export async function mount(root, ctx) {
             t('teacher.print_worksheet'),
           )
         : null;
+    // "Live Worksheet": opens an ephemeral teacher-paced live round (/l/<code>).
+    const liveButton = h(
+      'button.btn.btn-sm.btn-secondary',
+      { type: 'button' },
+      h('span', { html: icon('cast', { size: 16 }) }),
+      t('teacher.live_worksheet'),
+    );
+    liveButton.addEventListener('click', async () => {
+      liveButton.disabled = true;
+      try {
+        const data = await post(`/api/assignments/${encodeURIComponent(assignment.id)}/live`, {});
+        const liveCode = data && data.session && data.session.code;
+        if (liveCode) ctx.navigate(`/teacher/live?code=${encodeURIComponent(liveCode)}`);
+      } catch (error) {
+        toast(errorMessage(error), 'error');
+      } finally {
+        liveButton.disabled = false;
+      }
+    });
     shareHost.append(
       h(
         'div.row.between.wrap.gap-3',
@@ -553,7 +572,7 @@ export async function mount(root, ctx) {
         link
           ? h('div.qr-wrap', qrSvg(link, { size: 116, title: link }))
           : null,
-        h('div.row.gap-2', copyButton, printLink),
+        h('div.row.gap-2', copyButton, printLink, liveButton),
       ),
     );
     if (assignment.dueAt) {

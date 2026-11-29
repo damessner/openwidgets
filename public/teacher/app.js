@@ -11,6 +11,7 @@ import { redirectToLogin, navigate } from './lib/core.js';
 import * as dashboardView from './views/dashboard.js';
 import * as editorView from './views/editor.js';
 import * as assignmentView from './views/assignment.js';
+import * as liveView from './views/live.js';
 import * as gradeView from './views/grade.js';
 import * as adminView from './views/admin.js';
 import * as printView from './views/print.js';
@@ -25,6 +26,7 @@ const ROUTES = [
   { name: 'dashboard', pattern: /^\/teacher\/dashboard\/?$/, view: dashboardView },
   { name: 'edit', pattern: /^\/teacher\/edit\/?$/, view: editorView },
   { name: 'assignment', pattern: /^\/teacher\/assignment\/?$/, view: assignmentView },
+  { name: 'live', pattern: /^\/teacher\/live\/?$/, view: liveView },
   { name: 'grade', pattern: /^\/teacher\/grade\/?$/, view: gradeView },
   { name: 'classes', pattern: /^\/teacher\/classes\/?$/, view: classesView },
   { name: 'class-edit', pattern: /^\/teacher\/class\/?$/, view: classEditView },

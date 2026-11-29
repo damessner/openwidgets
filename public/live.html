@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>OpenWidgets — Live</title>
+  <meta name="robots" content="noindex">
+  <meta name="description" content="Live-Arbeitsblatt in OpenWidgets">
+  <link rel="stylesheet" href="/app.css">
+  <link rel="stylesheet" href="/render/render.css">
+  <link rel="stylesheet" href="/student.css">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+</head>
+<body class="page student-page">
+  <a class="student-skip sr-only" href="#app" data-i18n="live.skip">Zum Inhalt springen</a>
+
+  <header class="app-header student-header no-print">
+    <div class="container student-header-inner">
+      <a class="btn btn-ghost btn-sm student-exit no-print" href="/" data-i18n="live.exit">Beenden</a>
+      <a class="brand student-brand" href="/">
+        <span class="brand-mark" aria-hidden="true">OW</span>
+        <span class="student-brand-text">OpenWidgets</span>
+      </a>
+      <h1 class="student-activity-title" id="activity-title" hidden></h1>
+      <div class="student-header-tools">
+        <span class="pin-chip header-pin" id="header-pin-chip" hidden></span>
+        <span class="student-save-status" id="save-status" role="status" aria-live="polite" hidden></span>
+      </div>
+    </div>
+  </header>
+
+  <main class="container student-main" id="app" tabindex="-1">
+    <div class="loading-block">
+      <span class="spinner" aria-hidden="true"></span>
+      <span data-i18n="common.loading">Lädt …</span>
+    </div>
+  </main>
+
+  <footer class="container student-footer no-print">
+    <span data-i18n="live.footer">OpenWidgets — Live-Arbeitsblatt</span>
+  </footer>
+
+  <div class="sr-only" id="announcer" role="status" aria-live="polite"></div>
+
+  <script type="module" src="/live.js"></script>
+</body>
+</html>

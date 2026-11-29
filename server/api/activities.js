@@ -159,6 +159,7 @@ export function register(router) {
       description,
       settings: payload.settings,
       items: Array.isArray(payload.items) ? payload.items : [],
+      pages: Array.isArray(payload.pages) ? payload.pages : null,
     });
 
     // Regenerate duplicate item ids so imported ids never clash internally.

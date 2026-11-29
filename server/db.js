@@ -233,11 +233,72 @@ CREATE TABLE IF NOT EXISTS writing_feedback (
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_writing_fb_participant ON writing_feedback(participant_id, item_id, loop);
+
+-- v9: live worksheet sessions (ephemeral, teacher-paced rounds) + paged results
+CREATE TABLE IF NOT EXISTS live_sessions (
+  id TEXT PRIMARY KEY,
+  activity_id TEXT NOT NULL REFERENCES activities(id) ON DELETE CASCADE,
+  assignment_id TEXT REFERENCES assignments(id) ON DELETE SET NULL,
+  owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  code TEXT NOT NULL UNIQUE,
+  status TEXT NOT NULL DEFAULT 'lobby' CHECK (status IN ('lobby','live','done')),
+  steps TEXT NOT NULL DEFAULT '[]',
+  current_step INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS live_participants (
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL REFERENCES live_sessions(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  token_hash TEXT NOT NULL UNIQUE,
+  status TEXT NOT NULL DEFAULT 'in_progress' CHECK (status IN ('in_progress','submitted')),
+  joined_at TEXT NOT NULL,
+  last_seen_at TEXT,
+  submitted_at TEXT,
+  score REAL NOT NULL DEFAULT 0,
+  max_score REAL NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS live_responses (
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL REFERENCES live_sessions(id) ON DELETE CASCADE,
+  participant_id TEXT NOT NULL REFERENCES live_participants(id) ON DELETE CASCADE,
+  item_id TEXT NOT NULL,
+  response TEXT NOT NULL,
+  auto_score REAL NOT NULL DEFAULT 0,
+  max_score REAL NOT NULL DEFAULT 0,
+  correct INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL,
+  UNIQUE (participant_id, item_id)
+);
+
+CREATE TABLE IF NOT EXISTS page_results (
+  id TEXT PRIMARY KEY,
+  assignment_id TEXT NOT NULL REFERENCES assignments(id) ON DELETE CASCADE,
+  participant_id TEXT NOT NULL REFERENCES participants(id) ON DELETE CASCADE,
+  page_id TEXT NOT NULL,
+  correct INTEGER NOT NULL DEFAULT 0,
+  wrong INTEGER NOT NULL DEFAULT 0,
+  answered INTEGER NOT NULL DEFAULT 0,
+  total INTEGER NOT NULL DEFAULT 0,
+  percent REAL NOT NULL DEFAULT 0,
+  passed INTEGER NOT NULL DEFAULT 0,
+  submitted_at TEXT NOT NULL,
+  UNIQUE (participant_id, page_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_live_sessions_assignment ON live_sessions(assignment_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_live_participants_session ON live_participants(session_id, joined_at);
+CREATE INDEX IF NOT EXISTS idx_live_responses_session ON live_responses(session_id, item_id);
+CREATE INDEX IF NOT EXISTS idx_live_responses_participant ON live_responses(participant_id);
+CREATE INDEX IF NOT EXISTS idx_page_results_participant ON page_results(participant_id, page_id);
 `;
 
 export const db = new DatabaseSync(config.dbPath);
 
-const SCHEMA_VERSION = 8;
+const SCHEMA_VERSION = 9;
 
 /**
  * Migration ladder. When the schema changes in v0.2+, append
@@ -382,6 +443,67 @@ const MIGRATIONS = [
       if (!cols.includes('bonus')) {
         db.exec('ALTER TABLE class_items ADD COLUMN bonus INTEGER NOT NULL DEFAULT 0');
       }
+    },
+  },
+  {
+    version: 9,
+    up() {
+      // Live worksheet sessions (ephemeral teacher-paced rounds) + paged results.
+      db.exec(`CREATE TABLE IF NOT EXISTS live_sessions (
+        id TEXT PRIMARY KEY,
+        activity_id TEXT NOT NULL REFERENCES activities(id) ON DELETE CASCADE,
+        assignment_id TEXT REFERENCES assignments(id) ON DELETE SET NULL,
+        owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        code TEXT NOT NULL UNIQUE,
+        status TEXT NOT NULL DEFAULT 'lobby' CHECK (status IN ('lobby','live','done')),
+        steps TEXT NOT NULL DEFAULT '[]',
+        current_step INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )`);
+      db.exec(`CREATE TABLE IF NOT EXISTS live_participants (
+        id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL REFERENCES live_sessions(id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        token_hash TEXT NOT NULL UNIQUE,
+        status TEXT NOT NULL DEFAULT 'in_progress' CHECK (status IN ('in_progress','submitted')),
+        joined_at TEXT NOT NULL,
+        last_seen_at TEXT,
+        submitted_at TEXT,
+        score REAL NOT NULL DEFAULT 0,
+        max_score REAL NOT NULL DEFAULT 0
+      )`);
+      db.exec(`CREATE TABLE IF NOT EXISTS live_responses (
+        id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL REFERENCES live_sessions(id) ON DELETE CASCADE,
+        participant_id TEXT NOT NULL REFERENCES live_participants(id) ON DELETE CASCADE,
+        item_id TEXT NOT NULL,
+        response TEXT NOT NULL,
+        auto_score REAL NOT NULL DEFAULT 0,
+        max_score REAL NOT NULL DEFAULT 0,
+        correct INTEGER NOT NULL DEFAULT 0,
+        updated_at TEXT NOT NULL,
+        UNIQUE (participant_id, item_id)
+      )`);
+      db.exec(`CREATE TABLE IF NOT EXISTS page_results (
+        id TEXT PRIMARY KEY,
+        assignment_id TEXT NOT NULL REFERENCES assignments(id) ON DELETE CASCADE,
+        participant_id TEXT NOT NULL REFERENCES participants(id) ON DELETE CASCADE,
+        page_id TEXT NOT NULL,
+        correct INTEGER NOT NULL DEFAULT 0,
+        wrong INTEGER NOT NULL DEFAULT 0,
+        answered INTEGER NOT NULL DEFAULT 0,
+        total INTEGER NOT NULL DEFAULT 0,
+        percent REAL NOT NULL DEFAULT 0,
+        passed INTEGER NOT NULL DEFAULT 0,
+        submitted_at TEXT NOT NULL,
+        UNIQUE (participant_id, page_id)
+      )`);
+      db.exec('CREATE INDEX IF NOT EXISTS idx_live_sessions_assignment ON live_sessions(assignment_id, created_at DESC)');
+      db.exec('CREATE INDEX IF NOT EXISTS idx_live_participants_session ON live_participants(session_id, joined_at)');
+      db.exec('CREATE INDEX IF NOT EXISTS idx_live_responses_session ON live_responses(session_id, item_id)');
+      db.exec('CREATE INDEX IF NOT EXISTS idx_live_responses_participant ON live_responses(participant_id)');
+      db.exec('CREATE INDEX IF NOT EXISTS idx_page_results_participant ON page_results(participant_id, page_id)');
     },
   },
 ];

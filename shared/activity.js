@@ -1,11 +1,57 @@
 // Activity definition helpers: default document, normalization, validation,
 // student sanitization and statistics. Pure module — importable from the
 // server and the browser.
-import { deepClone } from './util.js';
+import { deepClone, shortId } from './util.js';
 import { getType, itemTypeMeta, normalizeItem, sanitizeItem } from './items/index.js';
 
 export const DEFINITION_VERSION = 1;
 export const MAX_ITEMS = 300;
+export const MAX_PAGES = 50;
+
+const PAGE_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+
+/**
+ * Normalize the optional pages array: [{ id, title, itemIds }]. Returns null
+ * when no usable page exists (legacy flat worksheet). Items not referenced by
+ * any page are appended to a synthetic trailing page only by the editor —
+ * validation requires every item to be covered exactly once.
+ */
+export function normalizePages(rawPages, items) {
+  if (!Array.isArray(rawPages) || rawPages.length === 0) return null;
+  const known = new Set((items || []).map((item) => item && item.id));
+  const usedPages = new Set();
+  const usedItems = new Set();
+  const pages = [];
+  for (const raw of rawPages.slice(0, MAX_PAGES)) {
+    const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+    let id = typeof src.id === 'string' ? src.id.trim() : '';
+    if (!PAGE_ID_RE.test(id) || usedPages.has(id)) id = shortId('pg');
+    while (usedPages.has(id)) id = shortId('pg');
+    usedPages.add(id);
+    const title = typeof src.title === 'string' ? src.title.slice(0, 200) : '';
+    const itemIds = [];
+    if (Array.isArray(src.itemIds)) {
+      for (const value of src.itemIds) {
+        if (typeof value === 'string' && known.has(value) && !usedItems.has(value)) {
+          usedItems.add(value);
+          itemIds.push(value);
+        }
+      }
+    }
+    if (itemIds.length === 0) continue; // empty pages are dropped
+    pages.push({ id, title, itemIds });
+  }
+  return pages.length > 0 ? pages : null;
+}
+
+/** Page lookup helpers shared by server and client. */
+export function pageOfItem(pages, itemId) {
+  if (!Array.isArray(pages)) return null;
+  for (const page of pages) {
+    if (page.itemIds.includes(itemId)) return page;
+  }
+  return null;
+}
 
 export function defaultSettings() {
   return {
@@ -18,6 +64,14 @@ export function defaultSettings() {
     timeLimitMinutes: null,
     requireName: true,
     practice: false,
+    // Pages (worksheet sections): 'free' = all items visible at once (legacy),
+    // 'sequential' = one page at a time, next page unlocks when the current one
+    // is submitted and passed (all answered OR >= pageMinPercent correct).
+    pagesMode: 'free',
+    pageMinPercent: 80,
+    // Name-based rejoin: typing the same name again resumes the in-progress
+    // attempt (new token for the same participant) instead of starting over.
+    nameRejoin: true,
     accessibility: { tts: true, starQuestions: true, fontScale: true },
   };
 }
@@ -34,6 +88,11 @@ export function normalizeSettings(settings) {
     const minutes = Number(src.timeLimitMinutes);
     if (Number.isFinite(minutes) && minutes > 0) timeLimitMinutes = Math.min(600, Math.round(minutes));
   }
+  let pageMinPercent = 80;
+  if (src.pageMinPercent !== null && src.pageMinPercent !== undefined && src.pageMinPercent !== '') {
+    const pct = Number(src.pageMinPercent);
+    if (Number.isFinite(pct)) pageMinPercent = Math.min(100, Math.max(0, Math.round(pct)));
+  }
   return {
     instantFeedback: typeof src.instantFeedback === 'boolean' ? src.instantFeedback : true,
     shuffleItems: typeof src.shuffleItems === 'boolean' ? src.shuffleItems : false,
@@ -44,6 +103,9 @@ export function normalizeSettings(settings) {
     timeLimitMinutes,
     requireName: typeof src.requireName === 'boolean' ? src.requireName : true,
     practice: typeof src.practice === 'boolean' ? src.practice : false,
+    pagesMode: src.pagesMode === 'sequential' ? 'sequential' : 'free',
+    pageMinPercent,
+    nameRejoin: typeof src.nameRejoin === 'boolean' ? src.nameRejoin : true,
     accessibility: {
       tts: typeof accessibility.tts === 'boolean' ? accessibility.tts : true,
       starQuestions: typeof accessibility.starQuestions === 'boolean' ? accessibility.starQuestions : true,
@@ -62,6 +124,7 @@ export function createDefinition({ template = 'worksheet', locale = 'de', title 
     locale: locale === 'en' ? 'en' : 'de',
     settings: defaultSettings(),
     items: [],
+    pages: null,
   };
 }
 
@@ -73,6 +136,7 @@ export function emptyDefinition() {
 export function normalizeActivity(definition) {
   const src = definition && typeof definition === 'object' && !Array.isArray(definition) ? definition : {};
   const items = Array.isArray(src.items) ? src.items : [];
+  const normalizedItems = items.map((item) => normalizeItem(item));
   return {
     v: DEFINITION_VERSION,
     template: src.template === 'quiz' ? 'quiz' : 'worksheet',
@@ -80,7 +144,8 @@ export function normalizeActivity(definition) {
     description: typeof src.description === 'string' ? src.description : '',
     locale: src.locale === 'en' ? 'en' : 'de',
     settings: normalizeSettings(src.settings),
-    items: items.map((item) => normalizeItem(item)),
+    items: normalizedItems,
+    pages: normalizePages(src.pages, normalizedItems),
   };
 }
 
@@ -127,6 +192,15 @@ export function validateActivity(definition) {
       push('settings.timeLimitMinutes', 'timeLimitMinutes must be null or a number between 1 and 600');
     }
   }
+  if (rawSettings.pagesMode !== undefined && rawSettings.pagesMode !== 'free' && rawSettings.pagesMode !== 'sequential') {
+    push('settings.pagesMode', 'pagesMode must be "free" or "sequential"');
+  }
+  if (rawSettings.pageMinPercent !== undefined && rawSettings.pageMinPercent !== null) {
+    const pct = Number(rawSettings.pageMinPercent);
+    if (!Number.isFinite(pct) || pct < 0 || pct > 100) {
+      push('settings.pageMinPercent', 'pageMinPercent must be a number between 0 and 100');
+    }
+  }
   for (const key of [
     'instantFeedback',
     'shuffleItems',
@@ -136,9 +210,58 @@ export function validateActivity(definition) {
     'warnUnanswered',
     'requireName',
     'practice',
+    'nameRejoin',
   ]) {
     if (rawSettings[key] !== undefined && typeof rawSettings[key] !== 'boolean') {
       push(`settings.${key}`, `${key} must be a boolean`);
+    }
+  }
+
+  // Pages: when present, every item must be in exactly one page.
+  if (raw.pages !== undefined && raw.pages !== null) {
+    if (!Array.isArray(raw.pages)) {
+      push('pages', 'pages must be an array or null');
+    } else {
+      if (raw.pages.length > MAX_PAGES) push('pages', `at most ${MAX_PAGES} pages are allowed`);
+      const pageIds = new Set();
+      const covered = new Set();
+      raw.pages.forEach((page, index) => {
+        const src = page && typeof page === 'object' && !Array.isArray(page) ? page : null;
+        if (!src) {
+          push(`pages[${index}]`, 'page must be an object');
+          return;
+        }
+        if (typeof src.id !== 'string' || !PAGE_ID_RE.test(src.id)) {
+          push(`pages[${index}].id`, 'page id must be 1-64 characters (letters, digits, "_" or "-")');
+        } else if (pageIds.has(src.id)) {
+          push(`pages[${index}].id`, `duplicate page id "${src.id}"`);
+        } else {
+          pageIds.add(src.id);
+        }
+        if (src.title !== undefined && typeof src.title !== 'string') {
+          push(`pages[${index}].title`, 'title must be a string');
+        } else if (typeof src.title === 'string' && src.title.length > 200) {
+          push(`pages[${index}].title`, 'title must be at most 200 characters');
+        }
+        const ids = Array.isArray(src.itemIds) ? src.itemIds : [];
+        if (ids.length === 0) push(`pages[${index}].itemIds`, 'a page needs at least one item');
+        for (const itemId of ids) {
+          if (typeof itemId !== 'string' || !itemId) {
+            push(`pages[${index}].itemIds`, 'item ids must be non-empty strings');
+          } else if (!normalized.items.some((item) => item.id === itemId)) {
+            push(`pages[${index}].itemIds`, `unknown item id "${itemId}"`);
+          } else if (covered.has(itemId)) {
+            push(`pages[${index}].itemIds`, `item "${itemId}" is in more than one page`);
+          } else {
+            covered.add(itemId);
+          }
+        }
+      });
+      for (const item of normalized.items) {
+        if (!covered.has(item.id)) {
+          push('pages', `item "${item.id}" is not assigned to any page`);
+        }
+      }
     }
   }
 
@@ -185,6 +308,8 @@ export function sanitizeActivity(definition) {
     locale: normalized.locale,
     settings: deepClone(normalized.settings),
     items: normalized.items.map((item) => sanitizeItem(item)),
+    // Pages carry no answer material — safe for students.
+    pages: normalized.pages ? deepClone(normalized.pages) : null,
   };
 }
 

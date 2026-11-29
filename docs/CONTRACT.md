@@ -123,8 +123,13 @@ Stored in `activities.definition`. Validated by `shared/activity.js` on save; sa
     "warnUnanswered": true,           // confirmation dialog before submit
     "timeLimitMinutes": null,         // null = unlimited
     "requireName": true,
+    "practice": false,
+    "pagesMode": "free",              // "free" | "sequential" — see §5.10 (pages)
+    "pageMinPercent": 80,             // pass goal per page in sequential mode
+    "nameRejoin": true,               // same name on join resumes the in-progress attempt
     "accessibility": { "tts": true, "starQuestions": true, "fontScale": true }
   },
+  "pages": null,                      // null | [{id, title, itemIds:[...]}] — every item in exactly one page (validated)
   "items": [
     {
       "id": "it_ab12cd",              // unique within activity, opaque, NEVER reused when duplicating items
@@ -364,10 +369,35 @@ Live-player shape (single source of truth, used by `/live`, SSE and results):
 
 Entry validation: `term` required (≤200 chars), `translation` ≤200, `alternatives` ≤10 strings ≤200, `example` ≤1000, `notes` ≤500, `imageAssetId`/`audioAssetId` must exist in `assets` (400 otherwise). CSV parsing lives in `shared/vocab-csv.js` (`parseVocabCsv`) so server and tests share it. Lists are an **authoring library**: a `vocabulary` item stores a snapshot of entries, so editing/deleting a list never breaks saved activities.
 
+### 5.10 Pages (sequential worksheets) & live worksheet sessions (schema v9)
+
+**Pages** — `definition.pages: [{id, title, itemIds[]}] | null` (null = legacy flat worksheet). Validation: every item in exactly one page. Settings: `pagesMode: "free"|"sequential"` (default `free`), `pageMinPercent` (0–100, default 80), `nameRejoin` (bool, default true). In sequential mode the student sees one page at a time; `POST /api/participant/pages/:pageId/submit` scores the page (`passed` = all page items answered OR `percent >= pageMinPercent`), stores a `page_results` row and unlocks the next page. Responses for locked pages are rejected with 409 `page_locked`. `POST /api/participant/redo` wipes ALL responses + page results (whole worksheet blank again). Join payloads include `activity.pages` and `pageResults`.
+
+**Name rejoin** — `POST /api/join` with a name matching an anonymous `in_progress` participant of the same assignment resumes it (`resumed:true`, same participant id, fresh token — old token is invalidated) instead of creating a second attempt.
+
+**Live sessions** — ephemeral teacher-paced rounds, fully separate from assignment grading (`live_sessions`, `live_participants`, `live_responses` tables). Steps = pages when defined, else one step per item (frozen into `live_sessions.steps` at creation). Page `/l/:code` → `public/live.html`.
+
+| Method | Path | Auth | Body | Response |
+| --- | --- | --- | --- | --- |
+| POST | `/api/assignments/:id/live` | teacher (owner) | `{}` | 201 `{session:{code,status:"lobby",step,stepCount,url:"/l/<code>",…}}`; 200 if an active session exists |
+| GET | `/api/live/:code` | public | — | `{session:{…}}` (join screen) |
+| POST | `/api/live/join` | public, rate-limited | `{code, name}` | `{token, resumed, participant, session, step, items[], responses[]}`; name-rejoin like above; 409 `session_done` |
+| GET | `/api/live/participant` | `X-Live-Token` | — | same payload (resume) |
+| PUT | `/api/live/participant/responses/:itemId` | `X-Live-Token` | `{response}` | 200 `{saved, result, score, maxScore}`; 409 `item_locked` when the item is not on the current step |
+| POST | `/api/live/participant/submit` | `X-Live-Token` | `{confirm:true}` | `{submitted, participant}` |
+| GET | `/api/live/participant/stream?token=` | token | — | SSE: `snapshot`, `step` (new page released, with sanitized items), `audio` `{action:"play"\|"pause"\|"replay", itemId?, at}`, `response`, `done`, `ping` |
+| GET | `/api/live/:code/teacher` | owner | — | `{session, steps[], stats:{step, items:[{itemId,stem,correct,wrong,open,answered,total}], participants[]}}` |
+| GET | `/api/live/:code/stream` | owner | — | SSE: `snapshot`, `stats`, `session`, `participant`, `ping` |
+| POST | `/api/live/:code/control` | owner | `{action:"start"\|"next"\|"prev"\|"restart"\|"end"}` | `{session, step}`; broadcasts `step` to students |
+| POST | `/api/live/:code/audio` | owner | `{action:"play"\|"pause"\|"replay", itemId?}` | `{broadcast:true}` → student SSE `audio` event |
+| DELETE | `/api/live/:code` | owner | — | 204 |
+
+SSE channels are `livet:<sessionId>` (teacher) and `livep:<sessionId>` (students) on the shared in-memory fan-out (`server/lib/events.js`). Teacher UI: `/teacher/live?code=<code>` (QR for `/l/<code>`, controls, per-task green/red/open bars). Student UI: `/l/:code` (`public/live.js`) — locked to the current step, remote audio playback.
+
 ### 5.8 System (Lead)
 - `GET /api/health` → `{status:"ok", version, uptime, db:"ok"}` 200; 503 if DB probe fails.
 - `GET /api/capabilities` → `{version, itemTypes:[{type,label,scoreable}], features:{sse:true,print:true,importExport:true,timeLimit:true,classes:true}, maxUploadMb}`.
-- `GET /` → `public/index.html`; `GET /login` → `public/login.html`; `GET /teacher`, `/teacher/*` → `public/teacher/index.html`; `GET /a/:code` and `GET /c/:code` → `public/student.html`. Unknown non-API paths: static file from `public/`, else 404 page (`/404.html` if present).
+- `GET /` → `public/index.html`; `GET /login` → `public/login.html`; `GET /teacher`, `/teacher/*` → `public/teacher/index.html`; `GET /a/:code` and `GET /c/:code` → `public/student.html`; `GET /l/:code` → `public/live.html`. Unknown non-API paths: static file from `public/`, else 404 page (`/404.html` if present).
 
 ## 6. Client architecture
 

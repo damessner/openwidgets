@@ -1008,6 +1008,24 @@
 /* QR + roster */
 .qr-wrap { flex-shrink: 0; }
 .qr-wrap svg { display: block; border-radius: var(--radius-sm); border: 1px solid var(--border); box-shadow: var(--shadow-sm); }
+.qr-wrap.qr-lg svg { width: 180px; height: 180px; }
+
+/* live worksheet control room */
+.live-stat-bar {
+  display: flex;
+  width: 100%;
+  height: 10px;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: var(--surface-variant);
+  margin-top: 4px;
+}
+.live-stat-seg { display: block; height: 100%; }
+.live-stat-correct { background: var(--success, #1a7f37); }
+.live-stat-wrong { background: var(--danger, #ba1a1a); }
+.live-stat-open { background: var(--surface-variant); }
+.tabular { font-variant-numeric: tabular-nums; }
+.join-url.selectable { user-select: all; word-break: break-all; }
 .roster-cred-table { width: 100%; border-collapse: collapse; margin-top: var(--space-2); }
 .roster-cred-table th, .roster-cred-table td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--border); font-size: 0.9em; }
 .roster-cred-table thead th { color: var(--text-muted); font-size: 0.78em; text-transform: uppercase; letter-spacing: 0.04em; }
