@@ -106,6 +106,32 @@ export function validateItem(item) {
   return module.validateItem(item);
 }
 
+/**
+ * Normalize a raw student response via the type module, but keep the
+ * scaffold metadata (`scaffoldsUsed` = revealed hint ids) so scoreItem can
+ * deduct the configured penalties. Type-level normalizeResponse would
+ * otherwise strip unknown keys.
+ */
+export function normalizeResponse(item, raw) {
+  const module = getType(item && item.type);
+  const input = raw === undefined || raw === null ? {} : raw;
+  // let the type module validate/normalize (invalid responses must still throw)
+  const base = module && typeof module.normalizeResponse === 'function'
+    ? module.normalizeResponse(module.normalizeItem(item), input)
+    : input;
+  const out = base && typeof base === 'object' && !Array.isArray(base) ? { ...base } : {};
+  const used = Array.isArray(input && input.scaffoldsUsed)
+    ? input.scaffoldsUsed.filter((x) => typeof x === 'string').slice(0, 10)
+    : [];
+  if (used.length) out.scaffoldsUsed = used;
+  return out;
+}
+
+/** scoreItem on the normalized response (scaffold penalties included). */
+export function scoreResponse(item, raw) {
+  return scoreItem(item, normalizeResponse(item, raw));
+}
+
 export function scoreItem(item, response) {
   const module = getType(item && item.type);
   if (!module) return { ...UNKNOWN_RESULT };

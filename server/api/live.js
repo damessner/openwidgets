@@ -22,7 +22,7 @@ import {
   readJson,
 } from '../lib/http.js';
 import { activityStats, itemIsScoreable, normalizeSettings, percentToGrade } from '../../shared/activity.js';
-import { getType, sanitizeItem } from '../../shared/items/index.js';
+import { getType, normalizeResponse, sanitizeItem, scoreItem } from '../../shared/items/index.js';
 import {
   definitionFromRow,
   enrichPinImageUrls,
@@ -438,11 +438,11 @@ export function register(router) {
 
     let canonical;
     try {
-      canonical = module.normalizeResponse(item, body.response === undefined ? {} : body.response);
+      canonical = normalizeResponse(item, body.response === undefined ? {} : body.response);
     } catch (error) {
       throw new HttpError(400, 'invalid_response', error && error.message ? error.message : 'Invalid response');
     }
-    const scored = module.score(item, canonical);
+    const scored = scoreItem(item, canonical);
     const updatedAt = now();
     const existing = one('SELECT * FROM live_responses WHERE participant_id = ? AND item_id = ?', participant.id, item.id);
     if (existing) {

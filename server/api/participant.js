@@ -17,7 +17,7 @@ import {
 } from '../lib/http.js';
 import { touchPresence } from '../lib/events.js';
 import { activityStats, itemIsScoreable, pageOfItem } from '../../shared/activity.js';
-import { getType } from '../../shared/items/index.js';
+import { getType, normalizeResponse, scoreItem } from '../../shared/items/index.js';
 import {
   definitionFromRow,
   finalizeSubmission,
@@ -379,12 +379,12 @@ export function register(router) {
 
     let canonical;
     try {
-      canonical = module.normalizeResponse(item, body.response === undefined ? {} : body.response);
+      canonical = normalizeResponse(item, body.response === undefined ? {} : body.response);
     } catch (error) {
       throw new HttpError(400, 'invalid_response', error && error.message ? error.message : 'Invalid response');
     }
 
-    const scored = module.score(item, canonical);
+    const scored = scoreItem(item, canonical);
     const existing = one(
       'SELECT * FROM responses WHERE participant_id = ? AND item_id = ?',
       participant.id,

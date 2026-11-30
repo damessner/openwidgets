@@ -13,6 +13,7 @@ import {
   answerZones as itemAnswerZones,
   getType,
   sanitizeItem,
+  scoreItem,
 } from '../../shared/items/index.js';
 import { seededShuffle } from '../../shared/util.js';
 
@@ -579,7 +580,7 @@ export function resultPayload(participantRow, assignmentRow, activityRow) {
     else if (module.normalizeResponse) entry.response = {};
     if (row && typeof module.safeDetail === 'function') {
       try {
-        const safe = module.safeDetail(module.score(item, entry.response || {}).detail);
+        const safe = module.safeDetail(scoreItem(item, entry.response || {}).detail);
         if (safe) entry.detail = safe;
       } catch {
         /* ignore */

@@ -105,7 +105,7 @@ async function jsonOrThrow(response, label) {
 }
 
 /** Create a draft activity with a valid definition. Returns the activity row. */
-export async function createActivity(request, { title, template = 'worksheet', settings, items = [] } = {}) {
+export async function createActivity(request, { title, template = 'worksheet', settings, items = [], pages = null } = {}) {
   const created = await jsonOrThrow(
     await request.post('/api/activities', { data: { title, template } }),
     'create activity',
@@ -114,6 +114,7 @@ export async function createActivity(request, { title, template = 'worksheet', s
   const definition = createDefinition({ template, locale: 'de', title });
   if (settings) definition.settings = { ...defaultSettings(), ...settings };
   definition.items = items;
+  if (Array.isArray(pages) && pages.length) definition.pages = pages;
   const updated = await jsonOrThrow(
     await request.put(`/api/activities/${activity.id}`, {
       data: {
