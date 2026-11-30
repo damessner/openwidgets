@@ -703,6 +703,19 @@ body.student-page {
   margin-bottom: var(--space-3);
 }
 
+/* teacher broadcast arrived but autoplay was blocked: pulse until the pupil taps */
+.audio-attention {
+  outline: 3px solid var(--primary);
+  outline-offset: 2px;
+  animation: ow-audio-pulse 1s ease-in-out infinite;
+  border-radius: 8px;
+}
+
+@keyframes ow-audio-pulse {
+  0%, 100% { outline-color: var(--primary); }
+  50% { outline-color: transparent; }
+}
+
 /* split page: reading text left, tasks right (iPad landscape); stacks on portrait */
 .split-page {
   display: grid;

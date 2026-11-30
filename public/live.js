@@ -222,9 +222,29 @@ function handleStreamEvent(data) {
       updateScoreHeader();
     }
   } else if (data.type === 'reveal') {
-    // Teacher shows/hides solutions: re-render with showAnswers.
+    // Teacher shows/hides solutions: re-render with showAnswers. The server
+    // sends human-readable solution lines for revealed items (never config
+    // answer keys) — merge them into the item payloads before re-rendering.
     state.reveal = data.reveal || { show: !!data.show, items: {} };
+    if (data.solutions && typeof data.solutions === 'object') {
+      for (const item of state.items) {
+        if (state.reveal.show || state.reveal.items[item.id] === true) {
+          if (data.solutions[item.id]) item.solution = data.solutions[item.id];
+        } else {
+          delete item.solution;
+        }
+      }
+    } else {
+      for (const item of state.items) {
+        if (!(state.reveal.show || state.reveal.items[item.id] === true)) delete item.solution;
+      }
+    }
     if (state.screen === 'player' || state.screen === 'done') renderScreen();
+  } else if (data.type === 'feedback') {
+    // Teacher toggled instant feedback for this session: remember it; saves
+    // from now on simply stop returning per-item results.
+    if (state.session) state.session.instantFeedback = data.instantFeedback !== false;
+    state.instantFeedback = data.instantFeedback !== false;
   } else if (data.type === 'done') {
     state.session = data.session || state.session;
     state.screen = 'done';
@@ -233,12 +253,35 @@ function handleStreamEvent(data) {
 }
 
 function handleAudioBroadcast(data) {
-  const audios = [...app.querySelectorAll('audio')];
+  let audios = [...app.querySelectorAll('audio')];
+  // targeted broadcast: only the audio of the given item
+  if (data.itemId) {
+    const section = app.querySelector(`[data-item-id="${CSS.escape(String(data.itemId))}"]`);
+    audios = section ? [...section.querySelectorAll('audio')] : [];
+  }
   if (!audios.length) return;
   for (const audio of audios) {
     if (data.action === 'play' || data.action === 'replay') {
       if (data.action === 'replay') audio.currentTime = 0;
-      audio.play().catch(() => {});
+      // mark as teacher-broadcast so the pupilPlay lock does not pause it
+      audio.dataset.owBroadcast = '1';
+      const attempt = audio.play();
+      if (attempt && typeof attempt.catch === 'function') {
+        attempt.catch(() => {
+          // Autoplay blocked (no user gesture on this device yet): draw
+          // attention to the player and retry on the pupil's next interaction.
+          audio.classList.add('audio-attention');
+          const retry = () => {
+            document.removeEventListener('pointerdown', retry);
+            document.removeEventListener('keydown', retry);
+            audio.classList.remove('audio-attention');
+            audio.play().catch(() => {});
+          };
+          document.addEventListener('pointerdown', retry);
+          document.addEventListener('keydown', retry);
+        });
+      }
+      setTimeout(() => { delete audio.dataset.owBroadcast; }, 2000);
     } else if (data.action === 'pause') {
       audio.pause();
     }
@@ -260,6 +303,8 @@ function applyAudioPolicy() {
       audio.controls = false;
       audio.setAttribute('controlsList', 'nodownload noplaybackrate');
       audio.addEventListener('play', (event) => {
+        // teacher broadcast (play/replay from the control room) always wins
+        if (audio.dataset.owBroadcast === '1') return;
         event.preventDefault();
         audio.pause();
         toast(t('live.audio_disabled'), 'warning');
@@ -623,6 +668,7 @@ function createItemCard(item, index, readOnly = false) {
   section.appendChild(content);
 
   const reveal = state.reveal || { show: false, items: {} };
+  const revealed = reveal.show === true || reveal.items[item.id] === true;
   const renderer = mountItem(content, {
     item,
     response: state.answers[item.id] === undefined ? null : state.answers[item.id],
@@ -631,7 +677,9 @@ function createItemCard(item, index, readOnly = false) {
     seed: item.id,
     disabled: readOnly,
     result: state.results[item.id] || null,
-    showAnswers: reveal.show === true || reveal.items[item.id] === true,
+    showAnswers: revealed,
+    // server-provided solution lines, only present on revealed items
+    answerText: revealed && Array.isArray(item.solution) ? item.solution : [],
     settings: (state.session && state.session.settings) || state.settings || {},
   });
   views.set(item.id, { item, section, content, renderer });

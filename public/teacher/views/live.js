@@ -242,6 +242,16 @@ export async function mount(root, ctx) {
         toast(errorMessage(error), 'error');
       }
     });
+    const feedbackToggle = h('input', { type: 'checkbox', id: 'live-feedback', checked: session.instantFeedback !== false });
+    feedbackToggle.addEventListener('change', async () => {
+      try {
+        await post(`/api/live/${encodeURIComponent(code)}/feedback`, { instantFeedback: feedbackToggle.checked });
+        toast(t('common.saved'), 'info');
+        await load();
+      } catch (error) {
+        toast(errorMessage(error), 'error');
+      }
+    });
     check.appendChild(
       h('div.row.wrap.gap-2.items-center.mt-2', [
         h('button.btn.btn-sm.btn-primary', {
@@ -267,6 +277,7 @@ export async function mount(root, ctx) {
           },
         }, t('teacher.live_check_all')),
         h('label.row.gap-1.items-center.small', [revealToggle, h('span', { text: t('teacher.live_reveal') })]),
+        h('label.row.gap-1.items-center.small', { title: t('teacher.live_feedback_help') }, [feedbackToggle, h('span', { text: t('teacher.live_feedback') })]),
       ]),
     );
     const lastCheck = state.lastCheck;

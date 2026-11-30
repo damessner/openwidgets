@@ -22,7 +22,7 @@ import {
   readJson,
 } from '../lib/http.js';
 import { activityStats, itemIsScoreable, normalizeSettings, percentToGrade } from '../../shared/activity.js';
-import { getType, normalizeResponse, sanitizeItem, scoreItem } from '../../shared/items/index.js';
+import { answerText, getType, normalizeResponse, sanitizeItem, scoreItem } from '../../shared/items/index.js';
 import {
   definitionFromRow,
   enrichPinImageUrls,
@@ -110,6 +110,19 @@ function lastCheckOf(sessionRow) {
   return parsed && typeof parsed === 'object' ? parsed : null;
 }
 
+/**
+ * Effective instant-feedback flag for a live session: the per-session override
+ * (live_sessions.instant_feedback, NULL = inherit) wins over the worksheet's
+ * settings.instantFeedback. While off, responses are still scored server-side
+ * (teacher stats/CSV keep working) but pupils never receive per-item results.
+ */
+function instantFeedbackOf(sessionRow, activityRow) {
+  if (sessionRow.instant_feedback === 1 || sessionRow.instant_feedback === true) return true;
+  if (sessionRow.instant_feedback === 0 || sessionRow.instant_feedback === false) return false;
+  const definition = activityRow ? definitionFromRow(activityRow) : null;
+  return normalizeSettings(definition ? definition.settings : null).instantFeedback !== false;
+}
+
 function sessionJson(sessionRow, activityRow) {
   const steps = stepsOf(sessionRow);
   const definition = activityRow ? definitionFromRow(activityRow) : null;
@@ -130,16 +143,33 @@ function sessionJson(sessionRow, activityRow) {
     endedAt: sessionRow.status === 'done' ? sessionRow.updated_at : null,
     participantCount: all('SELECT COUNT(*) AS n FROM live_participants WHERE session_id = ?', sessionRow.id)[0].n,
     reveal: revealOf(sessionRow),
+    instantFeedback: instantFeedbackOf(sessionRow, activityRow),
     settings: normalizeSettings(definition ? definition.settings : null),
   };
 }
 
-/** Sanitized items of one step (never answer keys), with asset URLs filled in. */
-function stepItems(definition, step) {
+/**
+ * Sanitized items of one step (never answer keys), with asset URLs filled in.
+ * When the teacher has revealed solutions (whole session or per item), the
+ * matching items additionally carry `solution: string[]` — human-readable
+ * answer lines computed server-side from the raw item, so the student client
+ * can display them without ever receiving the config answer keys.
+ */
+function stepItems(definition, step, reveal = null) {
   if (!step || !definition) return [];
   const byId = new Map(definition.items.map((item) => [item.id, item]));
   const items = step.itemIds.map((itemId) => byId.get(itemId)).filter(Boolean).map((item) => sanitizeItem(item));
   enrichPinImageUrls(items);
+  const rv = reveal || { show: false, items: {} };
+  if (rv.show || Object.keys(rv.items).length) {
+    for (const item of items) {
+      if (rv.show || rv.items[item.id] === true) {
+        const raw = byId.get(item.id);
+        const lines = raw ? answerText(raw).map((line) => String(line)).filter(Boolean) : [];
+        if (lines.length) item.solution = lines;
+      }
+    }
+  }
   return items;
 }
 
@@ -161,11 +191,13 @@ function participantJson(row) {
   };
 }
 
-function liveResponsesFor(participantId) {
+function liveResponsesFor(participantId, withResult = true) {
   return all('SELECT * FROM live_responses WHERE participant_id = ? ORDER BY updated_at ASC', participantId).map((row) => ({
     itemId: row.item_id,
     response: parseJson(row.response, {}),
-    result: { correct: !!row.correct, autoScore: roundScore(row.auto_score), maxScore: roundScore(row.max_score) },
+    // results are withheld while the session runs with instant feedback off
+    // (after 'end' the read-only review always includes them)
+    result: withResult ? { correct: !!row.correct, autoScore: roundScore(row.auto_score), maxScore: roundScore(row.max_score) } : null,
   }));
 }
 
@@ -215,12 +247,13 @@ function studentChannel(sessionId) {
 function broadcastStep(sessionRow, activityRow) {
   const definition = definitionFromRow(activityRow);
   const step = currentStep(sessionRow);
+  const reveal = revealOf(sessionRow);
   publish(studentChannel(sessionRow.id), {
     type: 'step',
     at: now(),
     session: sessionJson(sessionRow, activityRow),
     step: stepMeta(step),
-    items: stepItems(definition, step),
+    items: stepItems(definition, step, reveal),
     audioPolicy: audioPolicyOf(sessionRow),
   });
   publish(teacherChannel(sessionRow.id), {
@@ -228,7 +261,7 @@ function broadcastStep(sessionRow, activityRow) {
     at: now(),
     session: sessionJson(sessionRow, activityRow),
     stats: statsFor(sessionRow, activityRow),
-    previewItems: sessionRow.status === 'live' && step ? stepItems(definition, step) : [],
+    previewItems: sessionRow.status === 'live' && step ? stepItems(definition, step, reveal) : [],
   });
 }
 
@@ -269,6 +302,7 @@ function studentPayload(participantRow, sessionRow, activityRow) {
   const myPlays = {};
   for (const row of plays) myPlays[row.item_id] = Number(row.plays) || 0;
   const done = sessionRow.status === 'done';
+  const reveal = revealOf(sessionRow);
   return {
     participant: participantJson(participantRow),
     session: sessionJson(sessionRow, activityRow),
@@ -276,10 +310,10 @@ function studentPayload(participantRow, sessionRow, activityRow) {
     // after the session ends the URL stays reachable: the participant sees all
     // pages read-only with their own results (review), not just the last step
     readOnly: done,
-    items: done ? stepsOf(sessionRow).flatMap((s) => stepItems(definition, s)) : (sessionRow.status === 'live' && step ? stepItems(definition, step) : []),
-    responses: liveResponsesFor(participantRow.id),
+    items: done ? stepsOf(sessionRow).flatMap((s) => stepItems(definition, s, reveal)) : (sessionRow.status === 'live' && step ? stepItems(definition, step, reveal) : []),
+    responses: liveResponsesFor(participantRow.id, done || instantFeedbackOf(sessionRow, activityRow)),
     audioPolicy: audioPolicyOf(sessionRow),
-    reveal: revealOf(sessionRow),
+    reveal,
     myPlays,
   };
 }
@@ -463,16 +497,22 @@ export function register(router) {
     run('UPDATE live_participants SET score = ?, max_score = ?, last_seen_at = ? WHERE id = ?', score, maxScore, updatedAt, participant.id);
 
     const stored = one('SELECT * FROM live_responses WHERE participant_id = ? AND item_id = ?', participant.id, item.id);
+    // Score is always stored (teacher stats / CSV), but the per-item result only
+    // goes back to the pupil while instant feedback is on for this session.
+    const feedbackOn = instantFeedbackOf(session, activity);
+    const visibleResult = feedbackOn
+      ? { correct: !!stored.correct, autoScore: roundScore(stored.auto_score), maxScore: roundScore(stored.max_score) }
+      : null;
     publish(studentChannel(session.id), {
       type: 'response',
       participantId: participant.id,
       itemId: item.id,
-      result: { correct: !!stored.correct, autoScore: roundScore(stored.auto_score), maxScore: roundScore(stored.max_score) },
+      result: visibleResult,
     });
     broadcastStats(session, activity);
     json(res, 200, {
       saved: true,
-      result: { correct: !!stored.correct, autoScore: roundScore(stored.auto_score), maxScore: roundScore(stored.max_score) },
+      result: visibleResult,
       score,
       maxScore,
     });
@@ -514,7 +554,7 @@ export function register(router) {
       stats: statsFor(session, activity),
       players: statsFor(session, activity).participants,
       lastCheck: lastCheckOf(session),
-      previewItems: session.status === 'live' && currentStep(session) ? stepItems(definition, currentStep(session)) : [],
+      previewItems: session.status === 'live' && currentStep(session) ? stepItems(definition, currentStep(session), revealOf(session)) : [],
       definition: { title: definition.title, itemCount: definition.items.length, maxScore: activityStats(definition).maxScore },
     });
   });
@@ -529,7 +569,7 @@ export function register(router) {
       steps: stepsOf(session).map((step, index) => ({ id: step.id, title: step.title, index, itemCount: step.itemIds.length, layout: step.layout || 'auto' })),
       stats: statsFor(session, activity),
       lastCheck: lastCheckOf(session),
-      previewItems: session.status === 'live' && currentStep(session) ? stepItems(definitionFromRow(activity), currentStep(session)) : [],
+      previewItems: session.status === 'live' && currentStep(session) ? stepItems(definitionFromRow(activity), currentStep(session), revealOf(session)) : [],
     });
     const unsubscribe = subscribe(teacherChannel(session.id), res);
     const ping = setInterval(() => sseSend(res, { type: 'ping', t: Date.now() }), 25000);
@@ -811,9 +851,43 @@ export function register(router) {
     else reveal.show = show;
     run('UPDATE live_sessions SET reveal = ?, updated_at = ? WHERE id = ?', JSON.stringify(reveal), now(), session.id);
     const fresh = one('SELECT * FROM live_sessions WHERE id = ?', session.id);
-    publish(studentChannel(fresh.id), { type: 'reveal', at: now(), show, itemId, reveal: revealOf(fresh) });
+    // Solutions are computed server-side from the raw items and only sent for
+    // revealed items — the student client never receives config answer keys.
+    const revealNow = revealOf(fresh);
+    const definition = definitionFromRow(activity);
+    const solutions = {};
+    for (const raw of definition.items) {
+      if (revealNow.show || revealNow.items[raw.id] === true) {
+        const lines = answerText(raw).map((line) => String(line)).filter(Boolean);
+        if (lines.length) solutions[raw.id] = lines;
+      }
+    }
+    publish(studentChannel(fresh.id), { type: 'reveal', at: now(), show, itemId, reveal: revealNow, solutions });
     publish(teacherChannel(fresh.id), { type: 'session', at: now(), session: sessionJson(fresh, activity), stats: statsFor(fresh, activity) });
-    json(res, 200, { session: sessionJson(fresh, activity), reveal: revealOf(fresh) });
+    json(res, 200, { session: sessionJson(fresh, activity), reveal: revealNow });
+  });
+
+  // -------------------------------------------------------------------------
+  // Teacher: per-session instant-feedback override (pupils seeing per-item
+  // correct/wrong immediately). null = inherit the worksheet setting.
+  // -------------------------------------------------------------------------
+  router.post('/api/live/:code/feedback', async (req, res, params) => {
+    assertSameOrigin(req);
+    const { session, activity } = requireOwnedSession(req, params.code);
+    const body = await readJson(req, 4 * 1024);
+    let value = null;
+    if (body.instantFeedback !== null && body.instantFeedback !== undefined) {
+      if (typeof body.instantFeedback !== 'boolean') {
+        throw badRequest('invalid_feedback', 'instantFeedback must be a boolean or null');
+      }
+      value = body.instantFeedback ? 1 : 0;
+    }
+    run('UPDATE live_sessions SET instant_feedback = ?, updated_at = ? WHERE id = ?', value, now(), session.id);
+    const fresh = one('SELECT * FROM live_sessions WHERE id = ?', session.id);
+    const effective = instantFeedbackOf(fresh, activity);
+    publish(studentChannel(fresh.id), { type: 'feedback', at: now(), instantFeedback: effective });
+    publish(teacherChannel(fresh.id), { type: 'session', at: now(), session: sessionJson(fresh, activity), stats: statsFor(fresh, activity) });
+    json(res, 200, { session: sessionJson(fresh, activity), instantFeedback: effective });
   });
 
   // -------------------------------------------------------------------------
