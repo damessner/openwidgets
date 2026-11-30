@@ -119,6 +119,12 @@ export function h(spec, props, ...children) {
           el.innerHTML = String(value);
           break;
         default:
+          // h('button', { onclick: fn }) — function-valued on* props are event
+          // listeners (never stringified into inline attributes: dead code + CSP).
+          if (key.length > 2 && key.startsWith('on') && typeof value === 'function') {
+            el.addEventListener(key.slice(2), value);
+            break;
+          }
           if (PROP_KEYS.has(key)) el[key] = value;
           else el.setAttribute(key, value === true ? '' : String(value));
       }

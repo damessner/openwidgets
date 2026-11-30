@@ -279,6 +279,10 @@
 
 /* ---------------------------------------------------------------- result feedback */
 
+.item-result[hidden] {
+  display: none;
+}
+
 .item-result {
   display: flex;
   align-items: center;
