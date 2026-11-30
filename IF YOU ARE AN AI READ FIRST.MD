@@ -210,6 +210,9 @@ unless they write English.
   timer/audio-policy/replay-limit/persistence+export/check+reveal).
   Prod example: MOCK SA activity EVJMMU (4 pages: Listening 1/2 + Reading 3/4,
   reading pages auto-split).
+- Teacher guide for the worksheet editor (item palette, markup/gap syntax
+  `<<answer##alt>>`, pages, settings, live worksheets, history):
+  `docs/worksheet_edit.md`.
 
 ## Regenerating the listening audios (prod)
 
