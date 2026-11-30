@@ -311,7 +311,9 @@ function studentPayload(participantRow, sessionRow, activityRow) {
     // pages read-only with their own results (review), not just the last step
     readOnly: done,
     items: done ? stepsOf(sessionRow).flatMap((s) => stepItems(definition, s, reveal)) : (sessionRow.status === 'live' && step ? stepItems(definition, step, reveal) : []),
-    responses: liveResponsesFor(participantRow.id, done || instantFeedbackOf(sessionRow, activityRow)),
+    // Results reach the pupil live when instant feedback is on, after the
+    // teacher ran a check (last_check persisted), or once the session ended.
+    responses: liveResponsesFor(participantRow.id, done || instantFeedbackOf(sessionRow, activityRow) || !!lastCheckOf(sessionRow)),
     audioPolicy: audioPolicyOf(sessionRow),
     reveal,
     myPlays,
@@ -833,6 +835,38 @@ export function register(router) {
     };
     run('UPDATE live_sessions SET last_check = ?, updated_at = ? WHERE id = ?', JSON.stringify(check), now(), session.id);
     const fresh = one('SELECT * FROM live_sessions WHERE id = ?', session.id);
+    // Check = correct for everyone: push each participant's own per-item
+    // results to their device (clients apply only their own participantId),
+    // including student-safe detail so pupils see *what* was right/wrong.
+    // This happens regardless of the session's instant-feedback setting.
+    for (const p of participants) {
+      for (const item of scoreable) {
+        const row = respByKey.get(`${p.id}\u0000${item.id}`);
+        if (!row) continue;
+        const module = getType(item.type);
+        let detail = null;
+        if (module && typeof module.safeDetail === 'function') {
+          try {
+            const scored = scoreItem(module.normalizeItem(item), parseJson(row.response, {}));
+            const safe = module.safeDetail(scored.detail);
+            if (safe) detail = safe;
+          } catch { /* detail is best-effort */ }
+        }
+        publish(studentChannel(session.id), {
+          type: 'response',
+          participantId: p.id,
+          itemId: item.id,
+          result: {
+            correct: !!row.correct,
+            autoScore: roundScore(row.auto_score),
+            maxScore: roundScore(row.max_score),
+            ...(detail ? { detail } : {}),
+          },
+          score: roundScore(p.score),
+          maxScore: roundScore(p.max_score),
+        });
+      }
+    }
     publish(teacherChannel(fresh.id), { type: 'check', at: now(), check });
     json(res, 200, { check, session: sessionJson(fresh, activity) });
   });

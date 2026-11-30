@@ -46,6 +46,9 @@ export async function mount(root, ctx) {
     clear(wrapper);
     const session = state.session || {};
     const stats = state.stats || { items: [], participants: [] };
+    // cards are collected here and appended in a fixed order at the end:
+    // QR → live results → check → audio → preview → participants → done
+    const cards = {};
 
     // --- header: title, code, status --------------------------------------
     const head = h('div.card.compact.mb-4');
@@ -187,14 +190,14 @@ export async function mount(root, ctx) {
       ]),
     );
     audioCard.appendChild(h('p.help.mb-0', t('teacher.live_audio_help')));
-    wrapper.appendChild(audioCard);
+    cards.audio = audioCard;
 
     // --- current page preview (teacher device playback in teacher-only mode) -
     const previewCard = h('div.card.compact.mb-4');
     previewCard.appendChild(h('h3.card-title', t('teacher.live_step_title')));
     previewHost = h('div.live-preview');
     previewCard.appendChild(previewHost);
-    wrapper.appendChild(previewCard);
+    cards.preview = previewCard;
     renderPreview();
 
     // --- participants -------------------------------------------------------
@@ -212,7 +215,7 @@ export async function mount(root, ctx) {
       }
       plist.appendChild(rows);
     }
-    wrapper.appendChild(plist);
+    cards.participants = plist;
 
     // --- live bars per task of the current page -----------------------------
     const res = h('div.card.compact.mb-4');
@@ -227,21 +230,12 @@ export async function mount(root, ctx) {
       });
       res.appendChild(list);
     }
-    wrapper.appendChild(res);
+    cards.results = res;
 
     // --- manual check: grade current step / whole worksheet + reveal solutions
     const check = h('div.card.compact.mb-4');
     check.appendChild(h('h3.card-title', t('teacher.live_check_title')));
-    const revealToggle = h('input', { type: 'checkbox', id: 'live-reveal-all', checked: !!(session.reveal && session.reveal.show) });
-    revealToggle.addEventListener('change', async () => {
-      try {
-        await post(`/api/live/${encodeURIComponent(code)}/reveal`, { show: revealToggle.checked });
-        toast(t('common.saved'), 'info');
-        await load();
-      } catch (error) {
-        toast(errorMessage(error), 'error');
-      }
-    });
+    check.appendChild(h('p.help.mb-0.mt-1', t('teacher.live_check_help')));
     const feedbackToggle = h('input', { type: 'checkbox', id: 'live-feedback', checked: session.instantFeedback !== false });
     feedbackToggle.addEventListener('change', async () => {
       try {
@@ -276,7 +270,6 @@ export async function mount(root, ctx) {
             } catch (error) { toast(errorMessage(error), 'error'); }
           },
         }, t('teacher.live_check_all')),
-        h('label.row.gap-1.items-center.small', [revealToggle, h('span', { text: t('teacher.live_reveal') })]),
         h('label.row.gap-1.items-center.small', { title: t('teacher.live_feedback_help') }, [feedbackToggle, h('span', { text: t('teacher.live_feedback') })]),
       ]),
     );
@@ -307,7 +300,7 @@ export async function mount(root, ctx) {
       ]);
       check.appendChild(table);
     }
-    wrapper.appendChild(check);
+    cards.check = check;
 
     if (session.status === 'done') {
       // Ended sessions stay reachable: unique URL + exportable results.
@@ -329,7 +322,13 @@ export async function mount(root, ctx) {
         ]);
         done.appendChild(table);
       }
-      wrapper.appendChild(done);
+      cards.done = done;
+    }
+
+    // fixed order: QR/share → live results of the current page → check →
+    // audio → preview → participants → done
+    for (const key of ['results', 'check', 'audio', 'preview', 'participants', 'done']) {
+      if (cards[key]) wrapper.appendChild(cards[key]);
     }
   }
 

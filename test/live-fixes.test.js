@@ -276,6 +276,35 @@ test('live fixes: worksheet setting instantFeedback=false is inherited by new se
   await teacher.post(`/api/live/${code}/control`, { action: 'end' });
 });
 
+test('live fixes: check pushes each pupil their own results even with feedback off', async () => {
+  liveCode = await startLiveSession();
+  const join = await teacher.post('/api/live/join', { code: liveCode, name: 'CheckKid' });
+  const liveToken = join.json.token;
+  await teacher.put('/api/live/participant/responses/q1', { response: { selected: ['c1'] } }, { liveToken });
+  await teacher.put('/api/live/participant/responses/q2', { response: { text: 'London' } }, { liveToken });
+
+  // feedback off → per-item results withheld from the pupil payload
+  await teacher.post(`/api/live/${liveCode}/feedback`, { instantFeedback: false });
+  let me = await teacher.get('/api/live/participant', { liveToken });
+  assert.equal(me.json.responses.length, 2);
+  assert.ok(me.json.responses.every((r) => r.result === null));
+
+  // teacher check (current page) → class stats + pupil payload now carries results
+  const chk = await teacher.post(`/api/live/${liveCode}/check`, { scope: 'step' });
+  assert.equal(chk.status, 200, chk.text);
+  assert.equal(chk.json.check.participants.length, 1);
+  assert.equal(chk.json.check.participants[0].correct, 1); // q1 right, q2 wrong
+  assert.equal(chk.json.check.participants[0].wrong, 1);
+  me = await teacher.get('/api/live/participant', { liveToken });
+  const r1 = me.json.responses.find((r) => r.itemId === 'q1');
+  const r2 = me.json.responses.find((r) => r.itemId === 'q2');
+  assert.equal(r1.result.correct, true);
+  assert.equal(r1.result.autoScore, 1);
+  assert.equal(r2.result.correct, false);
+
+  await teacher.post(`/api/live/${liveCode}/control`, { action: 'end' });
+});
+
 test('live fixes: audio broadcast accepts a target itemId', async () => {
   liveCode = await startLiveSession();
   const all = await teacher.post(`/api/live/${liveCode}/audio`, { action: 'play' });

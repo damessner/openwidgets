@@ -217,8 +217,14 @@ function handleStreamEvent(data) {
     startCountdown(data.expiresAt || null);
   } else if (data.type === 'response') {
     if (data.participantId && state.participant && data.participantId === state.participant.id && data.itemId) {
-      state.results[data.itemId] = data.result;
+      // A check pushes the pupil's own results (possibly with per-part
+      // detail) even when instant feedback is off; a plain autosave while
+      // feedback is off arrives with result: null and clears nothing.
+      if (data.result) state.results[data.itemId] = data.result;
       applyResultToView(data.itemId, data.result);
+      if (typeof data.score === 'number') {
+        state.participant = { ...(state.participant || {}), score: data.score, maxScore: data.maxScore };
+      }
       updateScoreHeader();
     }
   } else if (data.type === 'reveal') {
