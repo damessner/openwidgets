@@ -29,6 +29,8 @@ import {
 import { renderConfigForm } from '../lib/fields.js';
 import { mountItemSafe } from '../lib/preview.js';
 import { openPublishDialog } from '../lib/dialogs.js';
+import { openAiWizard } from '../lib/ai-wizard.js';
+import { paletteEntry } from '../lib/items.js';
 
 const SAVE_DEBOUNCE_MS = 1200;
 const PREVIEW_DEBOUNCE_MS = 350;
@@ -47,7 +49,8 @@ function defaultSettings() {
     pagesMode: 'free',
     pageMinPercent: 80,
     nameRejoin: true,
-    accessibility: { tts: true, starQuestions: true, fontScale: true },
+    defaultPageLayout: 'auto',
+    accessibility: { tts: true, starQuestions: true, fontScale: true, lrs: false },
   };
 }
 
@@ -359,26 +362,301 @@ export async function mount(root, ctx) {
       return;
     }
 
-    toolbarHost = h('div.editor-toolbar.card.compact.no-print');
-    wrapper.appendChild(toolbarHost);
-    buildToolbar();
+    wrapper.classList.add('editor-studio');
+    buildStudioHeader();
+    buildStudioSubheader();
 
     errorsHost = h('div.editor-errors');
     wrapper.appendChild(errorsHost);
     renderErrors();
 
-    const layout = h('div.editor-layout');
+    const layout = h('div.editor-studio-layout');
     mainHost = h('div.editor-main');
     sideHost = h('aside.editor-side');
     layout.append(mainHost, sideHost);
     wrapper.appendChild(layout);
 
-    buildMetaCard();
-    buildPaletteCard();
+    buildScopeCard();
     itemListHost = h('div.item-list');
     mainHost.appendChild(itemListHost);
     renderItemList();
+    buildPaletteCard();
     buildSide();
+  }
+
+  // -------------------------------------------------------------------------
+  // Studio shell: header + sticky sub-header (Lehrplan Studio redesign)
+  // -------------------------------------------------------------------------
+
+  function initialsOf(user) {
+    const name = String((user && (user.name || user.email)) || '').trim();
+    if (!name) return 'OW';
+    const parts = name.split(/\s+/).filter(Boolean);
+    return ((parts[0] && parts[0][0]) + (parts.length > 1 ? parts[parts.length - 1][0] : '')).toUpperCase();
+  }
+
+  async function publishFlow() {
+    const saved = await flushSave();
+    if (state.conflict) {
+      toast(t('teacher.resolve_conflict_first'), 'warning');
+      return;
+    }
+    if (!saved) {
+      toast(t('teacher.save_failed'), 'warning');
+      return;
+    }
+    await openPublishDialog({
+      activityId,
+      defaultTitle: state.doc.title,
+      onPublished: () => {
+        state.status = 'published';
+        renderAll();
+      },
+    });
+  }
+
+  function openTab(path) {
+    window.open(path, '_blank', 'noopener');
+  }
+
+  function buildStudioHeader() {
+    saveStatusEl = h('span.save-state');
+    const header = h('header.studio-header.editor-toolbar.no-print');
+    const brand = h(
+      'a.brand',
+      { href: '/teacher/dashboard', 'data-nav': 'dashboard' },
+      h('span.brand-mark', 'OW'),
+      h('span.brand-name', 'OpenWidgets'),
+    );
+    const statusChip = h(
+      `span.status-chip.${state.status === 'published' ? 'published' : ''}`,
+      state.status === 'published' ? t('studio.published') : t('studio.draft'),
+    );
+    const docTitle = h('span.doc-title.editor-heading', { title: state.doc.title || '' }, state.doc.title || t('teacher.untitled'));
+    const nav = h(
+      'nav.studio-nav',
+      { 'aria-label': t('studio.nav_editor') },
+      h('a', { href: '/teacher/dashboard', 'data-nav': 'dashboard' }, t('studio.nav_overview')),
+      h('a', { href: '#', class: 'is-active', 'aria-current': 'page', on: { click: (e) => e.preventDefault() } }, t('studio.nav_editor')),
+      h('a', { href: `/teacher/print?activity=${encodeURIComponent(activityId)}`, target: '_blank', rel: 'noopener' }, t('studio.nav_preview_print')),
+      h('a', { href: `/teacher/assignment?id=${encodeURIComponent(activityId)}`, 'data-nav': 'assignment' }, t('studio.nav_results')),
+    );
+    const historyBtn = h(
+      'button.btn.btn-ghost.btn-icon.btn-sm',
+      { type: 'button', title: t('teacher.history'), on: { click: () => ctx.navigate('/teacher/history') } },
+      h('span', { html: icon('history', { size: 20 }) }),
+    );
+    const previewBtn = h(
+      'button.btn.btn-secondary.btn-sm.worksheet-preview-button',
+      { type: 'button', title: t('teacher.preview_worksheet_hint'), on: { click: () => openTab(`/teacher/preview?activity=${encodeURIComponent(activityId)}`) } },
+      h('span', { html: icon('eye', { size: 16 }) }),
+      h('span', t('studio.student_view')),
+    );
+    const publishBtn = h(
+      'button.btn.btn-primary.btn-sm',
+      { type: 'button', on: { click: () => publishFlow() } },
+      h('span', { html: icon('publish', { size: 16 }) }),
+      h('span', t('studio.publish')),
+    );
+    header.append(
+      h('div.studio-header-left', { style: 'display:flex;align-items:center;gap:12px;min-width:0;' }, [
+        brand,
+        h('span.v-divider'),
+        h('div.doc-title-wrap', [docTitle, statusChip, saveStatusEl]),
+      ]),
+      nav,
+      h('div.studio-header-actions', [historyBtn, previewBtn, publishBtn, h('span.studio-avatar', initialsOf(ctx.user))]),
+    );
+    wrapper.appendChild(header);
+    updateSaveStatus();
+  }
+
+  const STUDIO_CATEGORIES = [
+    { key: 'structure', anchor: 'cat-structure', labelKey: 'studio.cat_structure', color: '#64748b', colClass: 'col-structure' },
+    { key: 'assessment', anchor: 'cat-assessment', labelKey: 'studio.cat_assessment', color: '#059669', colClass: 'col-assessment' },
+    { key: 'interactive', anchor: 'cat-interactive', labelKey: 'studio.cat_interactive', color: '#3525cd', colClass: 'col-interactive' },
+    { key: 'manual', anchor: 'cat-manual', labelKey: 'studio.cat_manual', color: '#7c3aed', colClass: 'col-manual' },
+  ];
+
+  /** Map any registry category onto the four studio columns. */
+  function studioCategory(cat) {
+    if (cat === 'content' || cat === 'structure') return 'structure';
+    if (cat === 'assessment' || cat === 'interactive' || cat === 'manual') return cat;
+    return 'assessment';
+  }
+
+  function itemCategory(item) {
+    const entry = paletteEntry(item.type);
+    return studioCategory((entry && entry.category) || 'assessment');
+  }
+
+  function buildStudioSubheader() {
+    const sub = h('div.studio-subheader.no-print');
+    const settings = state.doc.settings;
+
+    // left: breadcrumb chip + page pills
+    const crumb = h(
+      'span.crumb-chip',
+      h('span.material-symbols-outlined', { style: 'font-size:16px;color:var(--primary);' }, 'menu_book'),
+      state.doc.template === 'quiz' ? t('teacher.template_quiz') : t('teacher.template_worksheet'),
+    );
+    const pills = h('div.page-pills');
+    const pages = Array.isArray(state.doc.pages) ? state.doc.pages : null;
+    if (pages) {
+      pages.forEach((page, index) => {
+        const count = (page.itemIds || []).length;
+        const pill = h(
+          'button.page-pill',
+          {
+            type: 'button',
+            title: page.title || `${t('studio.page', { n: index + 1 })}`,
+            on: {
+              click: () => {
+                const firstId = (page.itemIds || [])[0];
+                const node = firstId && itemListHost && itemListHost.querySelector(`[data-item-id="${firstId}"]`);
+                if (node && typeof node.scrollIntoView === 'function') node.scrollIntoView({ behavior: 'smooth', block: 'center' });
+              },
+            },
+          },
+          h('span.dot'),
+          h('span', page.title || t('studio.page', { n: index + 1 })),
+          h('span.count', t('studio.page_tasks', { n: count })),
+        );
+        pills.appendChild(pill);
+      });
+      const addPage = h(
+        'button.page-add',
+        {
+          type: 'button',
+          title: t('studio.add_page'),
+          on: {
+            click: () => {
+              if (!Array.isArray(state.doc.pages)) state.doc.pages = [];
+              state.doc.pages.push({ id: `pg${Date.now().toString(36)}${state.doc.pages.length}`, title: t('teacher.page_default_title'), itemIds: [] });
+              scheduleChange();
+              renderPages();
+              buildStudioSubheaderRefresh();
+            },
+          },
+        },
+        h('span.material-symbols-outlined', { style: 'font-size:18px;' }, 'add'),
+      );
+      pills.appendChild(addPage);
+    }
+
+    // right: mode toggle (Übung/Prüfung), KI, settings, print, deploy
+    const modeToggle = h('div.mode-toggle');
+    const practiceBtn = h(
+      'button',
+      {
+        type: 'button',
+        class: settings.practice ? 'is-active' : '',
+        on: {
+          click: () => {
+            settings.practice = true;
+            scheduleChange();
+            buildStudioSubheaderRefresh();
+          },
+        },
+      },
+      h('span.material-symbols-outlined', { style: 'font-size:15px;' }, 'edit_note'),
+      t('studio.mode_practice'),
+    );
+    const examBtn = h(
+      'button',
+      {
+        type: 'button',
+        class: !settings.practice ? 'is-active' : '',
+        on: {
+          click: () => {
+            settings.practice = false;
+            if (!settings.timeLimitMinutes) settings.timeLimitMinutes = 45;
+            scheduleChange();
+            buildStudioSubheaderRefresh();
+          },
+        },
+      },
+      h('span.material-symbols-outlined', { style: 'font-size:15px;' }, 'timer'),
+      t('studio.mode_exam'),
+      settings.timeLimitMinutes && !settings.practice
+        ? h('span.exam-min', `${settings.timeLimitMinutes}′`)
+        : null,
+    );
+    modeToggle.append(practiceBtn, examBtn);
+
+    const aiBtn = h(
+      'button.btn.btn-sm.btn-ai',
+      { type: 'button', title: t('studio.ai_generate'), on: { click: () => openAiWizard({}) } },
+      h('span.material-symbols-outlined', { style: 'font-size:16px;' }, 'auto_awesome'),
+      h('span', t('studio.ai_assistant')),
+    );
+    const settingsBtn = h(
+      'button.btn.btn-secondary.btn-sm',
+      {
+        type: 'button',
+        title: t('studio.settings'),
+        on: {
+          click: () => {
+            const card = sideHost && sideHost.querySelector('.settings-card');
+            if (card && typeof card.scrollIntoView === 'function') card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          },
+        },
+      },
+      h('span', { html: icon('tune', { size: 16 }) }),
+      h('span', t('studio.settings')),
+    );
+    const printBtn = h(
+      'button.btn.btn-secondary.btn-sm',
+      { type: 'button', title: t('teacher.print_worksheet'), on: { click: () => openTab(`/teacher/print?activity=${encodeURIComponent(activityId)}`) } },
+      h('span', { html: icon('printer', { size: 16 }) }),
+      h('span', t('studio.print_pdf')),
+    );
+    const deployBtn = h(
+      'button.btn.btn-primary.btn-sm',
+      { type: 'button', on: { click: () => publishFlow() } },
+      h('span', { html: icon('check_circle', { size: 16 }) }),
+      h('span', t('studio.deploy')),
+    );
+
+    sub.appendChild(
+      h('div.studio-subheader-inner', [
+        h('div.studio-sub-left', [crumb, pills]),
+        h('div.studio-sub-actions', [modeToggle, aiBtn, settingsBtn, printBtn, deployBtn]),
+      ]),
+    );
+
+    // jump strip with category anchors + totals
+    const counts = new Map();
+    let totalPoints = 0;
+    for (const item of state.doc.items) {
+      const cat = itemCategory(item);
+      counts.set(cat, (counts.get(cat) || 0) + 1);
+      if (isScoreableType(item.type)) totalPoints += Number(item.points) || 0;
+    }
+    const jumpLinks = h('div.jump-links', [h('span.jump-label', t('studio.jump_types'))]);
+    for (const cat of STUDIO_CATEGORIES) {
+      const n = counts.get(cat.key) || 0;
+      if (!n) continue;
+      jumpLinks.appendChild(
+        h('a', { href: `#${cat.anchor}` }, h('span.cdot', { style: `background:${cat.color};` }), `${t(cat.labelKey)} (${n})`),
+      );
+    }
+    sub.appendChild(
+      h('div.jump-strip', [
+        jumpLinks,
+        h('div.jump-total', { html: `${t('studio.total')}: <strong>${totalPoints} ${t('common.points')}</strong> · ${state.doc.items.length} ${state.doc.items.length === 1 ? 'Aufgabe' : 'Aufgaben'}` }),
+      ]),
+    );
+    wrapper.appendChild(sub);
+  }
+
+  function buildStudioSubheaderRefresh() {
+    const old = wrapper.querySelector('.studio-subheader');
+    if (old) old.remove();
+    const header = wrapper.querySelector('.studio-header');
+    buildStudioSubheader();
+    const sub = wrapper.querySelector('.studio-subheader');
+    if (sub && header) header.after(sub);
   }
 
   function buildToolbar() {
@@ -503,9 +781,10 @@ export async function mount(root, ctx) {
   // Rendering: meta (title/description/template/locale)
   // -------------------------------------------------------------------------
 
-  function buildMetaCard() {
+  function buildScopeCard() {
+    const settings = state.doc.settings;
     const titleId = 'activity-title';
-    const titleInput = h('input.input.input-lg', {
+    const titleInput = h('input.scope-title-input', {
       id: titleId,
       type: 'text',
       value: state.doc.title || '',
@@ -522,6 +801,7 @@ export async function mount(root, ctx) {
       rows: 2,
       value: state.doc.description || '',
       placeholder: t('teacher.description_placeholder'),
+      style: 'font-size:13px;',
       on: {
         input: (event) => {
           state.doc.description = event.target.value;
@@ -529,41 +809,111 @@ export async function mount(root, ctx) {
         },
       },
     });
-    const templateSelect = h(
-      'select.select',
+
+    let totalPoints = 0;
+    for (const item of state.doc.items) {
+      if (isScoreableType(item.type)) totalPoints += Number(item.points) || 0;
+    }
+
+    // settings strip controls
+    const flowSelect = h(
+      'select',
       {
         on: {
           change: (event) => {
-            state.doc.template = event.target.value;
+            settings.pagesMode = event.target.value === 'sequential' ? 'sequential' : 'free';
             scheduleChange();
+            renderSettings();
+            buildStudioSubheaderRefresh();
           },
         },
       },
-      h('option', { value: 'worksheet', selected: state.doc.template === 'worksheet' }, t('teacher.template_worksheet')),
-      h('option', { value: 'quiz', selected: state.doc.template === 'quiz' }, t('teacher.template_quiz')),
+      h('option', { value: 'free', selected: settings.pagesMode !== 'sequential' }, t('studio.flow_free')),
+      h('option', { value: 'sequential', selected: settings.pagesMode === 'sequential' }, t('studio.flow_sequential')),
     );
-    const localeSelect = h(
-      'select.select',
-      {
+    const minPctInput = h('input', {
+      type: 'number',
+      min: 0,
+      max: 100,
+      step: 5,
+      value: String(settings.pageMinPercent ?? 80),
+      disabled: settings.pagesMode !== 'sequential',
+      style: 'width:56px;',
+      on: {
+        input: (event) => {
+          const parsed = Number(event.target.value);
+          settings.pageMinPercent = Number.isFinite(parsed) ? Math.min(100, Math.max(0, Math.round(parsed))) : 80;
+          scheduleChange();
+        },
+      },
+    });
+    const instantSwitch = h(
+      'label.strip-switch',
+      h('input', {
+        type: 'checkbox',
+        checked: settings.instantFeedback !== false,
+        on: { change: (event) => { settings.instantFeedback = event.target.checked; scheduleChange(); } },
+      }),
+      h('span.track'),
+    );
+    const splitSwitch = h(
+      'label.strip-switch',
+      h('input', {
+        type: 'checkbox',
+        checked: settings.defaultPageLayout === 'split',
         on: {
           change: (event) => {
-            state.doc.locale = event.target.value;
+            settings.defaultPageLayout = event.target.checked ? 'split' : 'auto';
             scheduleChange();
           },
         },
-      },
-      h('option', { value: 'de', selected: state.doc.locale === 'de' }, t('teacher.locale_de')),
-      h('option', { value: 'en', selected: state.doc.locale === 'en' }, t('teacher.locale_en')),
+      }),
+      h('span.track'),
+    );
+    const lrsSwitch = h(
+      'label.strip-switch',
+      h('input', {
+        type: 'checkbox',
+        checked: !!(settings.accessibility && settings.accessibility.lrs),
+        on: {
+          change: (event) => {
+            if (!settings.accessibility) settings.accessibility = {};
+            settings.accessibility.lrs = event.target.checked;
+            scheduleChange();
+          },
+        },
+      }),
+      h('span.track'),
     );
 
     const card = h(
-      'div.card.compact.editor-meta',
-      h('div.field.mb-2', h('label.label', { for: titleId }, t('common.title')), titleInput),
-      h('div.field.mb-2', h('label.label', t('common.description')), descriptionInput),
+      'section.studio-scope.no-print',
       h(
-        'div.grid.grid-2',
-        h('div.field.mb-0', h('label.label', t('teacher.template')), templateSelect, h('p.help', t('teacher.template_help'))),
-        h('div.field.mb-0', h('label.label', t('teacher.activity_locale')), localeSelect, h('p.help', t('teacher.activity_locale_help'))),
+        'div.scope-head',
+        h(
+          'div',
+          h('div.scope-title-row', [
+            h('span.scope-icon', h('span.material-symbols-outlined', { style: 'font-size:22px;' }, state.doc.template === 'quiz' ? 'quiz' : 'eco')),
+            titleInput,
+          ]),
+          h('div.scope-desc', descriptionInput),
+        ),
+        h('div.scope-chips', [
+          h('span.chip-points', t('studio.max_points', { n: totalPoints })),
+          h('span.chip-count', t('studio.task_count', { n: state.doc.items.length })),
+        ]),
+      ),
+      h(
+        'div.settings-strip',
+        h('div.strip-items', [
+          h('span.strip-item', h('span.material-symbols-outlined', { style: 'font-size:16px;color:var(--text-faint);' }, 'linear_scale'), h('span', { html: `${t('studio.flow')}: <strong></strong>` }), flowSelect),
+          h('span.strip-item', h('span.material-symbols-outlined', { style: 'font-size:16px;color:var(--text-faint);' }, 'verified'), h('span', { html: `${t('studio.pass_threshold')}: <strong></strong>` }), minPctInput, h('span', '%')),
+          h('span.strip-item', h('span.material-symbols-outlined', { style: 'font-size:16px;color:var(--text-faint);' }, 'bolt'), h('span', { html: `${t('studio.instant_feedback')}: <strong></strong>` }), instantSwitch),
+        ]),
+        h('div.strip-items', [
+          h('span.strip-toggle', [h('span', t('studio.split_view')), splitSwitch]),
+          h('span.strip-toggle', [h('span', t('studio.lrs')), lrsSwitch]),
+        ]),
       ),
     );
     mainHost.appendChild(card);
@@ -576,13 +926,18 @@ export async function mount(root, ctx) {
 
   function buildPaletteCard() {
     const card = h(
-      'div.card.compact.palette-card.no-print',
+      'section.studio-palette.palette-card.no-print',
       h(
-        'div.card-header',
-        h('div', h('h2.card-title', t('teacher.add_items')), h('p.card-subtitle', t('teacher.add_items_hint'))),
+        'div.pal-head',
+        h(
+          'div.pal-title',
+          h('span.pal-icon', h('span.material-symbols-outlined', { style: 'font-size:20px;' }, 'add')),
+          h('div', h('h3', t('studio.palette_title')), h('p.pal-hint', t('studio.palette_hint'))),
+        ),
+        h('span.pal-count', t('studio.palette_types', { n: state.palette.length || 19 })),
       ),
     );
-    paletteHost = h('div.palette');
+    paletteHost = h('div.palette-grid');
     card.appendChild(paletteHost);
     mainHost.appendChild(card);
     renderPalette();
@@ -595,32 +950,22 @@ export async function mount(root, ctx) {
       paletteHost.appendChild(h('div.loading-block', { role: 'status' }, h('span.spinner.spinner-sm', { 'aria-hidden': 'true' }), h('span.small', t('common.loading'))));
       return;
     }
-    const groups = new Map();
-    for (const entry of state.palette) {
-      const category = entry.category || 'content';
-      if (!groups.has(category)) groups.set(category, []);
-      groups.get(category).push(entry);
-    }
-    for (const [category, entries] of groups) {
-      paletteHost.appendChild(
-        h(
-          'div.palette-group',
-          h('span.palette-title', categoryLabel(category)),
-          h(
-            'div.row.wrap.gap-2',
-            entries.map((entry) => {
-              const button = h(
-                'button.btn.btn-sm.btn-secondary.palette-button',
-                { type: 'button', title: t('teacher.add_item_hint', { type: typeLabel(entry.type) }) },
-                h('span.palette-emoji', { 'aria-hidden': 'true', text: typeEmoji(entry.type) }),
-                h('span', typeLabel(entry.type)),
-              );
-              button.addEventListener('click', () => addItem(entry.type));
-              return button;
-            }),
-          ),
-        ),
-      );
+    for (const cat of STUDIO_CATEGORIES) {
+      const entries = state.palette.filter((entry) => studioCategory(entry.category || 'assessment') === cat.key);
+      if (!entries.length) continue;
+      const col = h('div.palette-col', { class: cat.colClass });
+      col.appendChild(h('span.col-title', h('span.material-symbols-outlined', { style: 'font-size:14px;' }, { structure: 'article', assessment: 'check_circle', interactive: 'touch_app', manual: 'history_edu' }[cat.key]), t(cat.labelKey)));
+      for (const entry of entries) {
+        const button = h(
+          'button.palette-btn.palette-button',
+          { type: 'button', title: t('teacher.add_item_hint', { type: typeLabel(entry.type) }) },
+          h('span.palette-emoji', { 'aria-hidden': 'true', text: typeEmoji(entry.type) }),
+          h('span', typeLabel(entry.type)),
+        );
+        button.addEventListener('click', () => addItem(entry.type));
+        col.appendChild(button);
+      }
+      paletteHost.appendChild(col);
     }
     if (state.palette.length === 0) paletteHost.appendChild(h('p.help', t('teacher.no_item_types')));
   }
@@ -701,9 +1046,23 @@ export async function mount(root, ctx) {
       );
       return;
     }
-    state.doc.items.forEach((item, index) => {
-      itemListHost.appendChild(buildItemCard(item, index));
-    });
+    // group items into the four palette categories (A–D) with anchor headers
+    for (const cat of STUDIO_CATEGORIES) {
+      const items = state.doc.items.map((item, index) => ({ item, index })).filter(({ item }) => itemCategory(item) === cat.key);
+      if (!items.length) continue;
+      const section = h('div.cat-section', { id: cat.anchor, style: 'display:flex;flex-direction:column;gap:24px;' });
+      section.appendChild(
+        h('div.cat-section-head', [
+          h('span.cdot', { style: `background:${cat.color};` }),
+          h('h2', `${t(cat.labelKey)} (${items.length})`),
+          h('span.rule'),
+        ]),
+      );
+      const list = h('div.cat-section-items');
+      for (const { item, index } of items) list.appendChild(buildItemCard(item, index));
+      section.appendChild(list);
+      itemListHost.appendChild(section);
+    }
     // "Add item" button at the bottom of the list → jumps to the palette
     const addBottom = h(
       'button.btn.btn-secondary.btn-block.editor-add-bottom.no-print',
@@ -736,11 +1095,40 @@ export async function mount(root, ctx) {
     card.addEventListener('click', () => selectItem(item.id));
     card.addEventListener('focusin', () => selectItem(item.id));
 
-    const typeBadge = h('span.badge.badge-primary.item-type-badge', typeLabel(item.type));
+    const cat = itemCategory(item);
+    const catDef = STUDIO_CATEGORIES.find((c) => c.key === cat) || STUDIO_CATEGORIES[1];
+    const typeBadge = h(
+      `span.item-type-pill.item-type-badge.cat-${cat}`,
+      typeLabel(item.type),
+    );
     const pointsBadge = h(
-      'span.small.muted.item-points',
+      `span.item-points-pill.${isScoreableType(item.type) ? '' : 'no-points'}`,
       isScoreableType(item.type) ? t('teacher.points_short', { n: item.points }) : t('teacher.no_points'),
     );
+    // differentiation level G/M/E (Pro) on scoreable items
+    const levelSeg = h('span.level-seg', { title: t('studio.level') });
+    levelSeg.appendChild(h('span.lvl-label', 'Niveau'));
+    for (const lvl of ['G', 'M', 'E']) {
+      const btn = h(
+        'button',
+        {
+          type: 'button',
+          class: (item.level || 'M') === lvl ? 'is-active' : '',
+          title: t(`studio.level_${lvl.toLowerCase()}`),
+          on: {
+            click: (event) => {
+              event.stopPropagation();
+              if ((item.level || 'M') === lvl) delete item.level;
+              else item.level = lvl;
+              scheduleChange();
+              renderItemList();
+            },
+          },
+        },
+        lvl,
+      );
+      levelSeg.appendChild(btn);
+    }
 
     const iconBtn = (iconName, label, onClick, { danger = false, disabled = false } = {}) => {
       const button = h(
@@ -773,12 +1161,15 @@ export async function mount(root, ctx) {
       h('span.item-number', String(index + 1)),
       typeBadge,
       pointsBadge,
+      isScoreableType(item.type) ? levelSeg : null,
       h('div.item-head-actions.ml-auto', upButton, downButton, duplicateButton, collapseButton, deleteButton),
     );
 
+    const gutter = h('div.item-gutter', { 'aria-hidden': 'true' }, h('span.material-symbols-outlined', { style: 'font-size:18px;' }, 'drag_indicator'));
+
     const body = h('div.item-body');
     body.appendChild(buildItemFields(item));
-    card.append(header, body);
+    card.append(gutter, header, body);
     if (collapsed) body.hidden = true;
     return card;
   }
@@ -862,16 +1253,154 @@ export async function mount(root, ctx) {
     }
 
     body.appendChild(buildFeedbackEditor(item));
+    if (isScoreableType(item.type)) body.appendChild(buildScaffoldsEditor(item));
+    if (['long_answer', 'audio_answer', 'writing'].includes(item.type)) body.appendChild(buildKiRubricEditor(item));
     body.appendChild(buildAdvancedJson(item));
     return body;
+  }
+
+  // -------------------------------------------------------------------------
+  // Scaffolds (Starthilfen) editor — optional hints with point penalty
+  // -------------------------------------------------------------------------
+
+  function buildScaffoldsEditor(item) {
+    if (!Array.isArray(item.scaffolds)) item.scaffolds = [];
+    const box = h('div.scaffolds-editor.mt-2');
+    const head = h(
+      'div.sc-head',
+      h('span', { style: 'display:inline-flex;align-items:center;gap:6px;' }, h('span.material-symbols-outlined', { style: 'font-size:16px;color:#d97706;' }, 'lightbulb'), t('studio.scaffolds')),
+      h(
+        'button.btn.btn-sm.btn-secondary',
+        {
+          type: 'button',
+          on: {
+            click: (event) => {
+              event.stopPropagation();
+              item.scaffolds.push({ id: `h${Date.now().toString(36)}${item.scaffolds.length}`, text: '', penalty: 0.5 });
+              scheduleChange();
+              renderItemList();
+            },
+          },
+        },
+        `+ ${t('studio.scaffold_add')}`,
+      ),
+    );
+    box.appendChild(head);
+    if (!item.scaffolds.length) {
+      box.appendChild(h('p.small', { style: 'margin:0;color:var(--text-faint);', text: t('studio.scaffold_empty') }));
+    }
+    item.scaffolds.forEach((scaffold, index) => {
+      const textInput = h('input.input.input-sm', {
+        type: 'text',
+        value: scaffold.text || '',
+        placeholder: t('studio.scaffold_text'),
+        on: {
+          input: (event) => {
+            event.stopPropagation();
+            scaffold.text = event.target.value;
+            scheduleChange();
+          },
+        },
+      });
+      const penaltyInput = h('input.input.input-sm', {
+        type: 'number',
+        min: 0,
+        max: 10,
+        step: 0.5,
+        value: String(scaffold.penalty ?? 0),
+        title: t('studio.scaffold_penalty'),
+        on: {
+          input: (event) => {
+            event.stopPropagation();
+            const parsed = Number(event.target.value);
+            scaffold.penalty = Number.isFinite(parsed) ? Math.min(10, Math.max(0, parsed)) : 0;
+            scheduleChange();
+          },
+        },
+      });
+      const delBtn = h(
+        'button.btn.btn-icon.btn-sm.btn-ghost.text-danger',
+        {
+          type: 'button',
+          title: t('common.remove'),
+          on: {
+            click: (event) => {
+              event.stopPropagation();
+              item.scaffolds.splice(index, 1);
+              scheduleChange();
+              renderItemList();
+            },
+          },
+        },
+        h('span', { html: icon('trash', { size: 15 }) }),
+      );
+      box.appendChild(h('div.scaffold-row', [textInput, h('span.penalty-wrap', ['−', penaltyInput, 'Pkt.']), delBtn]));
+    });
+    return box;
+  }
+
+  // -------------------------------------------------------------------------
+  // KI rubric / model solution (teacher-only, stored as item.ai)
+  // -------------------------------------------------------------------------
+
+  function buildKiRubricEditor(item) {
+    const box = h('div.ki-rubric-box.mt-2');
+    const genBtn = h(
+      'button.btn.btn-sm.btn-ai',
+      { type: 'button' },
+      h('span.material-symbols-outlined', { style: 'font-size:15px;' }, 'auto_awesome'),
+      ` ${t('studio.ki_rubric')}`,
+    );
+    genBtn.addEventListener('click', async (event) => {
+      event.stopPropagation();
+      const stem = String(item.stem || (item.config && item.config.text) || '').trim();
+      if (!stem) {
+        toast(t('teacher.stem_placeholder'), 'warning');
+        return;
+      }
+      genBtn.disabled = true;
+      genBtn.lastChild.textContent = ` ${t('studio.ki_rubric_generating')}`;
+      try {
+        const res = await post('/api/llm/generate-rubric', {
+          stem,
+          type: item.type,
+          points: Number(item.points) || 3,
+          level: item.level || 'M',
+        });
+        item.ai = { rubric: res.rubric || [], modelSolution: res.modelSolution || '', generatedAt: res.generatedAt };
+        scheduleChange();
+        renderItemList();
+        toast(t('studio.ki_rubric_done', { n: (res.rubric || []).length }), 'success');
+      } catch (error) {
+        toast(t('studio.ki_rubric_fail') + ': ' + errorMessage(error), 'error');
+      } finally {
+        genBtn.disabled = false;
+        genBtn.lastChild.textContent = ` ${t('studio.ki_rubric')}`;
+      }
+    });
+    const head = h('div.ki-head', h('span', { style: 'display:inline-flex;align-items:center;gap:6px;' }, h('span.material-symbols-outlined', { style: 'font-size:16px;' }, 'psychology'), t('studio.rubric')), genBtn);
+    box.appendChild(head);
+    const ai = item.ai && typeof item.ai === 'object' ? item.ai : null;
+    if (ai && Array.isArray(ai.rubric) && ai.rubric.length) {
+      box.appendChild(
+        h(
+          'ul',
+          ai.rubric.map((entry) => h('li', `${entry.label} (${entry.points} Pkt.) — ${entry.desc}`)),
+        ),
+      );
+    }
+    if (ai && ai.modelSolution) {
+      box.appendChild(h('div', h('strong.small', t('studio.model_solution')), h('div.model-solution', ai.modelSolution)));
+    }
+    return box;
   }
 
   function updatePointsBadges() {
     if (!itemListHost) return;
     const items = state.doc.items;
-    itemListHost.querySelectorAll('.item-card').forEach((node, index) => {
-      const badge = node.querySelector('.item-points');
-      const item = items[index];
+    itemListHost.querySelectorAll('.item-card').forEach((node) => {
+      const badge = node.querySelector('.item-points-pill');
+      const item = items.find((entry) => entry.id === node.dataset.itemId);
       if (badge && item) {
         badge.textContent = isScoreableType(item.type) ? t('teacher.points_short', { n: item.points }) : t('teacher.no_points');
       }
@@ -1336,6 +1865,42 @@ export async function mount(root, ctx) {
     const settings = state.doc.settings;
     if (!settings.accessibility) settings.accessibility = defaultSettings().accessibility;
 
+    // template + locale (moved here from the old meta card)
+    const templateSelect = h(
+      'select.select',
+      {
+        on: {
+          change: (event) => {
+            state.doc.template = event.target.value;
+            scheduleChange();
+            buildStudioSubheaderRefresh();
+          },
+        },
+      },
+      h('option', { value: 'worksheet', selected: state.doc.template === 'worksheet' }, t('teacher.template_worksheet')),
+      h('option', { value: 'quiz', selected: state.doc.template === 'quiz' }, t('teacher.template_quiz')),
+    );
+    const localeSelect = h(
+      'select.select',
+      {
+        on: {
+          change: (event) => {
+            state.doc.locale = event.target.value;
+            scheduleChange();
+          },
+        },
+      },
+      h('option', { value: 'de', selected: state.doc.locale === 'de' }, t('teacher.locale_de')),
+      h('option', { value: 'en', selected: state.doc.locale === 'en' }, t('teacher.locale_en')),
+    );
+    settingsHost.appendChild(
+      h(
+        'div.grid.grid-2.mb-2',
+        h('div.field.mb-0', h('label.label', t('teacher.template')), templateSelect),
+        h('div.field.mb-0', h('label.label', t('teacher.activity_locale')), localeSelect),
+      ),
+    );
+
     const switchRow = (key, de, en, helpKey) => {
       const label = getLocale() === 'en' ? en : de;
       const input = h('input', {
@@ -1473,6 +2038,7 @@ export async function mount(root, ctx) {
           ['tts', 'Vorlesen erlauben', 'Allow text-to-speech'],
           ['starQuestions', 'Fragen markieren erlauben', 'Allow starring questions'],
           ['fontScale', 'Schriftgröße anpassen erlauben', 'Allow font scaling'],
+          ['lrs', 'LRS-Silben im Text (Lesen)', 'LRS syllable markers in text (reading)'],
         ].map(([key, de, en]) => {
           const input = h('input', {
             type: 'checkbox',

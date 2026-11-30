@@ -125,17 +125,44 @@ three Stitch mockups the teacher supplied (all in the chat history / Stitch):
     screenshots on https://openwidgets.smiletelfs.dpdns.org.
 17. Update `docs/worksheet_edit.md` to describe the new editor UI.
 
-## Open questions (blocking)
+## Decisions (locked by the teacher)
 
-1. CSS approach: (a) load Tailwind Play CDN in `teacher/index.html` with
-   `corePlugins.preflight=false` and port Stitch markup 1:1 (fastest visual
-   fidelity, but runtime CDN dependency on a self-hosted school server), or
-   (b) hand-port to scoped custom CSS `editor-studio.css` (no new runtime
-   deps, consistent with codebase — recommended)?
-2. Scope: only `/teacher/edit`, or also restyle dashboard/assignment/grade
-   views to the same palette later?
-3. Pro features (G/M/E, hints w/ penalty, glossary/LRS, KI rubrics,
-   Prüfung mode) — phase 3 now, or ship visual redesign first?
-4. Branding: rename header to "Lehrplan Studio" in the editor only, keep
-   OpenWidgets elsewhere? Keep current logo image or the Stitch logo?
-5. Keep the old editor reachable (e.g. `?legacy=1`) during transition?
+1. **CSS approach:** scoped custom CSS — new `public/teacher/editor-studio.css`,
+   palette applied by overriding the app.css vars under `.editor-studio` /
+   `body.editor-studio`. No Tailwind/CDN at runtime.
+2. **Scope:** only the `/teacher/edit` route (`body.editor-studio` set in
+   app.js for that route; global header/footer hidden there).
+3. **Pro features:** all in one pass (implemented, see below).
+4. **Branding:** OpenWidgets name + "OW" mark kept in the editor header.
+
+## Implementation notes (as built)
+
+- `public/teacher/editor-studio.css` — palette (indigo primary `#3525cd` /
+  `#4f46e5`, canvas `#F8FAFC`, AI violet `#7C3AED`), studio header, sticky
+  sub-header with page pills + Übung/Prüfung toggle + jump strip, scope card
+  with settings strip (Ablauf, Bestehensgrenze %, Sofort-Feedback, Split-View,
+  LRS), item cards with hover gutter + type/points pills + G/M/E segmented,
+  4-column categorized palette.
+- `views/editor.js`: `renderAll` builds studio header + sub-header + scope
+  card + category-sectioned item list (anchors `cat-structure|assessment|
+  interactive|manual`) + bottom palette; side panel keeps
+  preview/settings/pages. Publish/preview/print actions moved into the
+  header/sub-header (`publishFlow()`).
+- Data model (shared): `item.level` ('G'|'M'|'E'), `item.scaffolds`
+  ([{id,text,penalty}], student-visible; penalty applied centrally in
+  `scoreItem` via `response.scaffoldsUsed`), `item.ai` ({rubric, modelSolution},
+  teacher-only, stripped by sanitize), `settings.defaultPageLayout`,
+  `settings.accessibility.lrs`. NOTE: `long_answer.config.hints` are answer
+  keywords and stay stripped — hence the scaffolds name.
+- Student/live: `mountItem` (`public/render/index.js`) adds the scaffold hint
+  bar; `renderRichText` (`public/lib/dom.js`) supports `[[wort|erklärung]]`
+  glossary tooltips and `options.syllables` (LRS `·` markers); text renderer
+  passes `settings.accessibility.lrs`; live session payload now includes
+  `settings`.
+- Server: `POST /api/llm/generate-rubric` (rubric + model solution for
+  long_answer/audio_answer/writing) with `buildRubricPrompt`/`sanitizeRubric`.
+- Editor per-item: G/M/E segmented control, Starthilfen editor (text +
+  penalty), "✨ KI: Erwartungshorizont generieren" button; scope-card strip
+  binds pagesMode/pageMinPercent/instantFeedback/defaultPageLayout/lrs;
+  sub-header has Übung/Prüfung toggle (practice + timeLimitMinutes) and page
+  pills.

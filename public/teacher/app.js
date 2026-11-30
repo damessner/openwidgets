@@ -255,6 +255,7 @@ async function render() {
     }
   });
   document.body.classList.remove('print-view');
+  document.body.classList.toggle('editor-studio', route ? route.name === 'edit' : false);
   if (!route) {
     currentRoute = null;
     updateActiveNav(null);

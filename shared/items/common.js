@@ -126,6 +126,29 @@ export function normalizeFeedback(feedback) {
 
 export const LEVELS = ['G', 'M', 'E'];
 
+/**
+ * Teacher-only AI assistance generated in the editor (KI expectation horizon /
+ * rubric + model solution). Kept on the item for the teacher UI and grading,
+ * but STRIPPED from student payloads (it is answer-adjacent).
+ */
+export function normalizeAi(ai) {
+  if (!ai || typeof ai !== 'object' || Array.isArray(ai)) return undefined;
+  const rubric = (Array.isArray(ai.rubric) ? ai.rubric : [])
+    .slice(0, 5)
+    .map((entry) => ({
+      label: asString(entry && entry.label).trim().slice(0, 120),
+      points: Math.min(100, Math.max(0, Number(entry && entry.points) || 0)),
+      desc: asString(entry && entry.desc).trim().slice(0, 400),
+    }))
+    .filter((entry) => entry.label && entry.desc);
+  const modelSolution = asString(ai.modelSolution).trim().slice(0, 4000);
+  if (!rubric.length && !modelSolution) return undefined;
+  const out = { rubric };
+  if (modelSolution) out.modelSolution = modelSolution;
+  if (asString(ai.generatedAt)) out.generatedAt = asString(ai.generatedAt).slice(0, 40);
+  return out;
+}
+
 /** Differentiation level: G (grundlegend), M (mittel, default), E (erweitert). */
 export function normalizeLevel(level) {
   return LEVELS.includes(level) ? level : undefined;
@@ -165,6 +188,7 @@ export function normalizeBaseItem(source, type, config, defaultPointsValue = 1) 
   const points = asPoints(src.points, defaultPointsValue);
   const level = normalizeLevel(src.level);
   const scaffolds = normalizeScaffolds(src.scaffolds);
+  const ai = normalizeAi(src.ai);
   const out = {
     id: typeof src.id === 'string' && src.id.trim() ? src.id.trim() : shortId('it'),
     type,
@@ -177,6 +201,7 @@ export function normalizeBaseItem(source, type, config, defaultPointsValue = 1) 
     scaffolds,
   };
   if (level) out.level = level;
+  if (ai) out.ai = ai;
   return out;
 }
 
