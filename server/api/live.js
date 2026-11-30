@@ -22,7 +22,7 @@ import {
   readJson,
 } from '../lib/http.js';
 import { activityStats, itemIsScoreable, normalizeSettings, percentToGrade } from '../../shared/activity.js';
-import { answerText, getType, normalizeResponse, sanitizeItem, scoreItem } from '../../shared/items/index.js';
+import { getType, normalizeResponse, sanitizeItem, scoreItem } from '../../shared/items/index.js';
 import {
   definitionFromRow,
   enrichPinImageUrls,
@@ -151,26 +151,15 @@ function sessionJson(sessionRow, activityRow) {
 
 /**
  * Sanitized items of one step (never answer keys), with asset URLs filled in.
- * When the teacher has revealed solutions (whole session or per item), the
- * matching items additionally carry `solution: string[]` — human-readable
- * answer lines computed server-side from the raw item, so the student client
- * can display them without ever receiving the config answer keys.
+ * Live sessions never attach solution text to items: pupils only see their own
+ * correct/wrong marks when the teacher runs "check" (or after the session
+ * ends) — the answer key is never sent to student devices in live mode.
  */
-function stepItems(definition, step, reveal = null) {
+function stepItems(definition, step) {
   if (!step || !definition) return [];
   const byId = new Map(definition.items.map((item) => [item.id, item]));
   const items = step.itemIds.map((itemId) => byId.get(itemId)).filter(Boolean).map((item) => sanitizeItem(item));
   enrichPinImageUrls(items);
-  const rv = reveal || { show: false, items: {} };
-  if (rv.show || Object.keys(rv.items).length) {
-    for (const item of items) {
-      if (rv.show || rv.items[item.id] === true) {
-        const raw = byId.get(item.id);
-        const lines = raw ? answerText(raw).map((line) => String(line)).filter(Boolean) : [];
-        if (lines.length) item.solution = lines;
-      }
-    }
-  }
   return items;
 }
 
@@ -248,13 +237,12 @@ function studentChannel(sessionId) {
 function broadcastStep(sessionRow, activityRow) {
   const definition = definitionFromRow(activityRow);
   const step = currentStep(sessionRow);
-  const reveal = revealOf(sessionRow);
   publish(studentChannel(sessionRow.id), {
     type: 'step',
     at: now(),
     session: sessionJson(sessionRow, activityRow),
     step: stepMeta(step),
-    items: stepItems(definition, step, reveal),
+    items: stepItems(definition, step),
     audioPolicy: audioPolicyOf(sessionRow),
   });
   publish(teacherChannel(sessionRow.id), {
@@ -262,7 +250,7 @@ function broadcastStep(sessionRow, activityRow) {
     at: now(),
     session: sessionJson(sessionRow, activityRow),
     stats: statsFor(sessionRow, activityRow),
-    previewItems: sessionRow.status === 'live' && step ? stepItems(definition, step, reveal) : [],
+    previewItems: sessionRow.status === 'live' && step ? stepItems(definition, step) : [],
   });
 }
 
@@ -311,7 +299,7 @@ function studentPayload(participantRow, sessionRow, activityRow) {
     // after the session ends the URL stays reachable: the participant sees all
     // pages read-only with their own results (review), not just the last step
     readOnly: done,
-    items: done ? stepsOf(sessionRow).flatMap((s) => stepItems(definition, s, reveal)) : (sessionRow.status === 'live' && step ? stepItems(definition, step, reveal) : []),
+    items: done ? stepsOf(sessionRow).flatMap((s) => stepItems(definition, s)) : (sessionRow.status === 'live' && step ? stepItems(definition, step) : []),
     // Results reach the pupil live when instant feedback is on, after the
     // teacher ran a check (last_check persisted), or once the session ended.
     responses: liveResponsesFor(participantRow.id, done || instantFeedbackOf(sessionRow, activityRow) || !!lastCheckOf(sessionRow)),
@@ -557,7 +545,7 @@ export function register(router) {
       stats: statsFor(session, activity),
       players: statsFor(session, activity).participants,
       lastCheck: lastCheckOf(session),
-      previewItems: session.status === 'live' && currentStep(session) ? stepItems(definition, currentStep(session), revealOf(session)) : [],
+      previewItems: session.status === 'live' && currentStep(session) ? stepItems(definition, currentStep(session)) : [],
       definition: { title: definition.title, itemCount: definition.items.length, maxScore: activityStats(definition).maxScore },
     });
   });
@@ -572,7 +560,7 @@ export function register(router) {
       steps: stepsOf(session).map((step, index) => ({ id: step.id, title: step.title, index, itemCount: step.itemIds.length, layout: step.layout || 'auto' })),
       stats: statsFor(session, activity),
       lastCheck: lastCheckOf(session),
-      previewItems: session.status === 'live' && currentStep(session) ? stepItems(definitionFromRow(activity), currentStep(session), revealOf(session)) : [],
+      previewItems: session.status === 'live' && currentStep(session) ? stepItems(definitionFromRow(activity), currentStep(session)) : [],
     });
     const unsubscribe = subscribe(teacherChannel(session.id), res);
     const ping = setInterval(() => sseSend(res, { type: 'ping', t: Date.now() }), 25000);
@@ -873,7 +861,10 @@ export function register(router) {
   });
 
   // -------------------------------------------------------------------------
-  // Teacher: reveal / hide solutions for students (whole session or one item)
+  // Teacher: reveal flag (legacy state only — kept for compatibility).
+  // NOTE: live never sends solution text to pupils; "check" pushes each
+  // pupil's own correct/wrong results instead. The reveal flag is persisted
+  // and broadcast, but no answer keys are ever attached to student items.
   // -------------------------------------------------------------------------
   router.post('/api/live/:code/reveal', async (req, res, params) => {
     assertSameOrigin(req);
@@ -886,18 +877,8 @@ export function register(router) {
     else reveal.show = show;
     run('UPDATE live_sessions SET reveal = ?, updated_at = ? WHERE id = ?', JSON.stringify(reveal), now(), session.id);
     const fresh = one('SELECT * FROM live_sessions WHERE id = ?', session.id);
-    // Solutions are computed server-side from the raw items and only sent for
-    // revealed items — the student client never receives config answer keys.
     const revealNow = revealOf(fresh);
-    const definition = definitionFromRow(activity);
-    const solutions = {};
-    for (const raw of definition.items) {
-      if (revealNow.show || revealNow.items[raw.id] === true) {
-        const lines = answerText(raw).map((line) => String(line)).filter(Boolean);
-        if (lines.length) solutions[raw.id] = lines;
-      }
-    }
-    publish(studentChannel(fresh.id), { type: 'reveal', at: now(), show, itemId, reveal: revealNow, solutions });
+    publish(studentChannel(fresh.id), { type: 'reveal', at: now(), show, itemId, reveal: revealNow });
     publish(teacherChannel(fresh.id), { type: 'session', at: now(), session: sessionJson(fresh, activity), stats: statsFor(fresh, activity) });
     json(res, 200, { session: sessionJson(fresh, activity), reveal: revealNow });
   });
@@ -992,3 +973,4 @@ export function register(router) {
     noContent(res);
   });
 }
+

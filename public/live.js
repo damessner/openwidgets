@@ -228,23 +228,9 @@ function handleStreamEvent(data) {
       updateScoreHeader();
     }
   } else if (data.type === 'reveal') {
-    // Teacher shows/hides solutions: re-render with showAnswers. The server
-    // sends human-readable solution lines for revealed items (never config
-    // answer keys) — merge them into the item payloads before re-rendering.
+    // Legacy reveal flag: tracked for compatibility, but live never sends
+    // solution text — pupils only see their own results via "check"/autosave.
     state.reveal = data.reveal || { show: !!data.show, items: {} };
-    if (data.solutions && typeof data.solutions === 'object') {
-      for (const item of state.items) {
-        if (state.reveal.show || state.reveal.items[item.id] === true) {
-          if (data.solutions[item.id]) item.solution = data.solutions[item.id];
-        } else {
-          delete item.solution;
-        }
-      }
-    } else {
-      for (const item of state.items) {
-        if (!(state.reveal.show || state.reveal.items[item.id] === true)) delete item.solution;
-      }
-    }
     if (state.screen === 'player' || state.screen === 'done') renderScreen();
   } else if (data.type === 'feedback') {
     // Teacher toggled instant feedback for this session: remember it; saves
@@ -673,8 +659,6 @@ function createItemCard(item, index, readOnly = false) {
   section.appendChild(head);
   section.appendChild(content);
 
-  const reveal = state.reveal || { show: false, items: {} };
-  const revealed = reveal.show === true || reveal.items[item.id] === true;
   const renderer = mountItem(content, {
     item,
     response: state.answers[item.id] === undefined ? null : state.answers[item.id],
@@ -683,9 +667,9 @@ function createItemCard(item, index, readOnly = false) {
     seed: item.id,
     disabled: readOnly,
     result: state.results[item.id] || null,
-    showAnswers: revealed,
-    // server-provided solution lines, only present on revealed items
-    answerText: revealed && Array.isArray(item.solution) ? item.solution : [],
+    // live never reveals answer keys; results come from check/autosave only
+    showAnswers: false,
+    answerText: [],
     settings: (state.session && state.session.settings) || state.settings || {},
   });
   views.set(item.id, { item, section, content, renderer });

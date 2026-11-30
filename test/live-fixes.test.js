@@ -146,7 +146,7 @@ async function startLiveSession() {
   return code;
 }
 
-test('live fixes: reveal delivers solution lines only for revealed items', async () => {
+test('live fixes: live NEVER sends solution text to pupils, even with reveal on', async () => {
   liveCode = await startLiveSession();
   const join = await teacher.post('/api/live/join', { code: liveCode, name: 'RevealKid' });
   assert.equal(join.status, 200, join.text);
@@ -159,29 +159,21 @@ test('live fixes: reveal delivers solution lines only for revealed items', async
   assert.equal(q1a.solution, undefined);
   assert.equal(q1a.config.choices[0].correct, undefined);
 
-  // reveal one item → solution line for q1 only
+  // reveal flag still persists (legacy state) but NEVER attaches solutions
   let rv = await teacher.post(`/api/live/${liveCode}/reveal`, { show: true, itemId: 'q1' });
   assert.equal(rv.status, 200, rv.text);
   assert.equal(rv.json.reveal.items.q1, true);
   me = await teacher.get('/api/live/participant', { liveToken });
-  const q1 = me.json.items.find((i) => i.id === 'q1');
-  const q2 = me.json.items.find((i) => i.id === 'q2');
-  assert.deepEqual(q1.solution, ['2']);
-  assert.equal(q2.solution, undefined);
+  assert.equal(me.json.items.find((i) => i.id === 'q1').solution, undefined, 'no solution even when revealed');
+  assert.equal(me.json.items.find((i) => i.id === 'q2').solution, undefined);
 
-  // reveal all → q2 gets its solution too
+  // reveal all → still no solution lines anywhere in the payload
   rv = await teacher.post(`/api/live/${liveCode}/reveal`, { show: true });
   assert.equal(rv.status, 200);
   me = await teacher.get('/api/live/participant', { liveToken });
-  assert.deepEqual(me.json.items.find((i) => i.id === 'q1').solution, ['2']);
-  assert.deepEqual(me.json.items.find((i) => i.id === 'q2').solution, ['Paris']);
-
-  // hide all again → solutions disappear from the payload (per-item stays)
-  rv = await teacher.post(`/api/live/${liveCode}/reveal`, { show: false });
-  assert.equal(rv.status, 200);
-  me = await teacher.get('/api/live/participant', { liveToken });
-  assert.equal(me.json.items.find((i) => i.id === 'q2').solution, undefined);
-  assert.deepEqual(me.json.items.find((i) => i.id === 'q1').solution, ['2']); // per-item reveal kept
+  assert.ok(me.json.items.every((i) => i.solution === undefined), 'no item carries solution text');
+  assert.ok(me.json.items.every((i) => JSON.stringify(i).indexOf('Paris') === -1), 'answer key not leaked in payload');
+  assert.equal(me.json.items.find((i) => i.id === 'q1').config.choices[0].correct, undefined, 'keys stay masked');
 
   await teacher.post(`/api/live/${liveCode}/control`, { action: 'end' });
 });
