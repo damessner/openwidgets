@@ -497,7 +497,7 @@ export async function mount(root, ctx) {
     // left: breadcrumb chip + page pills
     const crumb = h(
       'span.crumb-chip',
-      h('span.material-symbols-outlined', { style: 'font-size:16px;color:var(--primary);' }, 'menu_book'),
+      h('span.ic', { html: icon('book', { size: 16 }) }),
       state.doc.template === 'quiz' ? t('teacher.template_quiz') : t('teacher.template_worksheet'),
     );
     const pills = h('div.page-pills');
@@ -539,7 +539,7 @@ export async function mount(root, ctx) {
             },
           },
         },
-        h('span.material-symbols-outlined', { style: 'font-size:18px;' }, 'add'),
+        h('span.ic', { html: icon('plus', { size: 18 }) }),
       );
       pills.appendChild(addPage);
     }
@@ -559,7 +559,7 @@ export async function mount(root, ctx) {
           },
         },
       },
-      h('span.material-symbols-outlined', { style: 'font-size:15px;' }, 'edit_note'),
+      h('span.ic', { html: icon('edit', { size: 15 }) }),
       t('studio.mode_practice'),
     );
     const examBtn = h(
@@ -576,7 +576,7 @@ export async function mount(root, ctx) {
           },
         },
       },
-      h('span.material-symbols-outlined', { style: 'font-size:15px;' }, 'timer'),
+      h('span.ic', { html: icon('timer', { size: 15 }) }),
       t('studio.mode_exam'),
       settings.timeLimitMinutes && !settings.practice
         ? h('span.exam-min', `${settings.timeLimitMinutes}′`)
@@ -587,7 +587,7 @@ export async function mount(root, ctx) {
     const aiBtn = h(
       'button.btn.btn-sm.btn-ai',
       { type: 'button', title: t('studio.ai_generate'), on: { click: () => openAiWizard({}) } },
-      h('span.material-symbols-outlined', { style: 'font-size:16px;' }, 'auto_awesome'),
+      h('span.ic', { html: icon('sparkle', { size: 16 }) }),
       h('span', t('studio.ai_assistant')),
     );
     const settingsBtn = h(
@@ -893,7 +893,7 @@ export async function mount(root, ctx) {
         h(
           'div',
           h('div.scope-title-row', [
-            h('span.scope-icon', h('span.material-symbols-outlined', { style: 'font-size:22px;' }, state.doc.template === 'quiz' ? 'quiz' : 'eco')),
+            h('span.scope-icon', h('span.ic', { html: icon(state.doc.template === 'quiz' ? 'checkCircle' : 'clipboard', { size: 22 }) })),
             titleInput,
           ]),
           h('div.scope-desc', descriptionInput),
@@ -906,9 +906,9 @@ export async function mount(root, ctx) {
       h(
         'div.settings-strip',
         h('div.strip-items', [
-          h('span.strip-item', h('span.material-symbols-outlined', { style: 'font-size:16px;color:var(--text-faint);' }, 'linear_scale'), h('span', { html: `${t('studio.flow')}: <strong></strong>` }), flowSelect),
-          h('span.strip-item', h('span.material-symbols-outlined', { style: 'font-size:16px;color:var(--text-faint);' }, 'verified'), h('span', { html: `${t('studio.pass_threshold')}: <strong></strong>` }), minPctInput, h('span', '%')),
-          h('span.strip-item', h('span.material-symbols-outlined', { style: 'font-size:16px;color:var(--text-faint);' }, 'bolt'), h('span', { html: `${t('studio.instant_feedback')}: <strong></strong>` }), instantSwitch),
+          h('span.strip-item', h('span.ic', { html: icon('list', { size: 16 }) }), h('span', { html: `${t('studio.flow')}: <strong></strong>` }), flowSelect),
+          h('span.strip-item', h('span.ic', { html: icon('checkCircle', { size: 16 }) }), h('span', { html: `${t('studio.pass_threshold')}: <strong></strong>` }), minPctInput, h('span', '%')),
+          h('span.strip-item', h('span.ic', { html: icon('sparkle', { size: 16 }) }), h('span', { html: `${t('studio.instant_feedback')}: <strong></strong>` }), instantSwitch),
         ]),
         h('div.strip-items', [
           h('span.strip-toggle', [h('span', t('studio.split_view')), splitSwitch]),
@@ -931,7 +931,7 @@ export async function mount(root, ctx) {
         'div.pal-head',
         h(
           'div.pal-title',
-          h('span.pal-icon', h('span.material-symbols-outlined', { style: 'font-size:20px;' }, 'add')),
+          h('span.pal-icon', h('span.ic', { html: icon('plus', { size: 20 }) })),
           h('div', h('h3', t('studio.palette_title')), h('p.pal-hint', t('studio.palette_hint'))),
         ),
         h('span.pal-count', t('studio.palette_types', { n: state.palette.length || 19 })),
@@ -954,7 +954,7 @@ export async function mount(root, ctx) {
       const entries = state.palette.filter((entry) => studioCategory(entry.category || 'assessment') === cat.key);
       if (!entries.length) continue;
       const col = h('div.palette-col', { class: cat.colClass });
-      col.appendChild(h('span.col-title', h('span.material-symbols-outlined', { style: 'font-size:14px;' }, { structure: 'article', assessment: 'check_circle', interactive: 'touch_app', manual: 'history_edu' }[cat.key]), t(cat.labelKey)));
+      col.appendChild(h('span.col-title', h('span.ic', { html: icon({ structure: 'type', assessment: 'checkCircle', interactive: 'flag', manual: 'edit' }[cat.key], { size: 14 }) }), t(cat.labelKey)));
       for (const entry of entries) {
         const button = h(
           'button.palette-btn.palette-button',
@@ -1165,7 +1165,7 @@ export async function mount(root, ctx) {
       h('div.item-head-actions.ml-auto', upButton, downButton, duplicateButton, collapseButton, deleteButton),
     );
 
-    const gutter = h('div.item-gutter', { 'aria-hidden': 'true' }, h('span.material-symbols-outlined', { style: 'font-size:18px;' }, 'drag_indicator'));
+    const gutter = h('div.item-gutter', { 'aria-hidden': 'true' }, h('span.ic', { html: icon('menu', { size: 18 }) }));
 
     const body = h('div.item-body');
     body.appendChild(buildItemFields(item));
@@ -1268,7 +1268,7 @@ export async function mount(root, ctx) {
     const box = h('div.scaffolds-editor.mt-2');
     const head = h(
       'div.sc-head',
-      h('span', { style: 'display:inline-flex;align-items:center;gap:6px;' }, h('span.material-symbols-outlined', { style: 'font-size:16px;color:#d97706;' }, 'lightbulb'), t('studio.scaffolds')),
+      h('span', { style: 'display:inline-flex;align-items:center;gap:6px;' }, h('span.ic', { html: icon('info', { size: 16 }) }), t('studio.scaffolds')),
       h(
         'button.btn.btn-sm.btn-secondary',
         {
@@ -1348,7 +1348,7 @@ export async function mount(root, ctx) {
     const genBtn = h(
       'button.btn.btn-sm.btn-ai',
       { type: 'button' },
-      h('span.material-symbols-outlined', { style: 'font-size:15px;' }, 'auto_awesome'),
+      h('span.ic', { html: icon('sparkle', { size: 15 }) }),
       ` ${t('studio.ki_rubric')}`,
     );
     genBtn.addEventListener('click', async (event) => {
@@ -1378,7 +1378,7 @@ export async function mount(root, ctx) {
         genBtn.lastChild.textContent = ` ${t('studio.ki_rubric')}`;
       }
     });
-    const head = h('div.ki-head', h('span', { style: 'display:inline-flex;align-items:center;gap:6px;' }, h('span.material-symbols-outlined', { style: 'font-size:16px;' }, 'psychology'), t('studio.rubric')), genBtn);
+    const head = h('div.ki-head', h('span', { style: 'display:inline-flex;align-items:center;gap:6px;' }, h('span.ic', { html: icon('sparkle', { size: 16 }) }), t('studio.rubric')), genBtn);
     box.appendChild(head);
     const ai = item.ai && typeof item.ai === 'object' ? item.ai : null;
     if (ai && Array.isArray(ai.rubric) && ai.rubric.length) {

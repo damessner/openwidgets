@@ -256,18 +256,6 @@ body.editor-studio .teacher-main {
   font-weight: 500;
   white-space: nowrap;
 }
-.crumb-chip .material-symbols-outlined,
-.studio-subheader .material-symbols-outlined {
-  font-family: 'Material Symbols Outlined';
-  font-weight: normal;
-  font-style: normal;
-  line-height: 1;
-  letter-spacing: normal;
-  text-transform: none;
-  display: inline-block;
-  white-space: nowrap;
-  direction: ltr;
-}
 .page-pills {
   display: flex;
   align-items: center;
@@ -706,9 +694,6 @@ body.editor-studio .teacher-main {
   align-items: center;
   gap: 5px;
 }
-.item-type-pill .material-symbols-outlined {
-  font-size: 14px;
-}
 .item-type-pill.cat-assessment {
   background: #ecfdf5;
   color: var(--success);
@@ -962,9 +947,6 @@ body.editor-studio .teacher-main {
   box-shadow: var(--shadow-sm);
   transition: all 0.12s;
 }
-.palette-btn .material-symbols-outlined {
-  font-size: 17px;
-}
 .palette-btn:hover {
   color: #fff;
   border-color: transparent;
@@ -973,9 +955,7 @@ body.editor-studio .teacher-main {
 .col-assessment .palette-btn:hover { background: var(--success); }
 .col-interactive .palette-btn:hover { background: var(--primary-2); }
 .col-manual .palette-btn:hover { background: var(--accent); }
-.palette-btn:hover .material-symbols-outlined {
-  color: #fff;
-}
+.palette-btn:hover .ic { color: #fff; }
 
 /* --- side panel (preview/settings/pages) keeps app cards, slightly re-themed -- */
 .editor-studio .editor-side {
@@ -1065,3 +1045,6 @@ body.editor-studio .teacher-main {
   box-shadow: 0 1px 4px rgb(15 23 42 / 3%);
 }
 
+
+.editor-studio .ic { display: inline-flex; align-items: center; }
+.editor-studio .ic svg { display: block; }
