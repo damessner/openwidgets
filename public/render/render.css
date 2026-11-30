@@ -1297,3 +1297,64 @@ span.item-pin {
 .writing-hint-text { font-size: 0.95rem; white-space: pre-wrap; }
 .writing-wordbox-ok { color: var(--success, #1a7f4b); font-weight: 600; }
 .item-text-hint summary { cursor: pointer; font-weight: 600; font-size: 0.9rem; color: var(--muted, #666); }
+
+/* --- UDL/Inklusion: glossary tooltips, LRS syllable aid (editor "Pro") --- */
+.rt-gloss {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  border-bottom: 2px dotted var(--primary, #0f766e);
+  background: color-mix(in srgb, var(--primary, #0f766e) 6%, transparent);
+  border-radius: 4px;
+  padding: 0 2px;
+  font-weight: 500;
+  cursor: help;
+}
+.rt-gloss-tip {
+  display: none;
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 60;
+  width: max-content;
+  max-width: 260px;
+  padding: 8px 10px;
+  background: #0f172a;
+  color: #fff;
+  font-size: 12px;
+  line-height: 1.4;
+  font-weight: 400;
+  border-radius: 8px;
+  box-shadow: 0 6px 20px rgba(15, 23, 42, 0.35);
+  pointer-events: none;
+  white-space: normal;
+}
+.rt-gloss:hover .rt-gloss-tip,
+.rt-gloss:focus-within .rt-gloss-tip {
+  display: block;
+}
+.rt-syllables {
+  letter-spacing: 0.01em;
+}
+/* --- Scaffolding hints (Starthilfen) with point penalty --- */
+.item-hints {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.item-hints .item-hint-btn {
+  align-self: flex-start;
+}
+.item-hint-text {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #fffbeb;
+  border: 1px solid #fcd34d;
+  color: #78350f;
+  font-size: 13px;
+  line-height: 1.45;
+}
+

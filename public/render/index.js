@@ -13,10 +13,23 @@
 //         disabled, showAnswers, answerText, reviewZones, result }
 //
 // Page-independent: the student player and the teacher app both mount these.
-import { t } from '../lib/i18n.js';
+import { registerMessages, t } from '../lib/i18n.js';
 import { h, renderRichText } from '../lib/dom.js';
 import { icon } from '../lib/icons.js';
 import { notice, focusRoot } from './_shared.js';
+
+registerMessages({
+  de: {
+    'item.scaffolds.label': 'Starthilfen',
+    'item.scaffolds.show': 'Tipp {n} anzeigen',
+    'item.scaffolds.points': 'Pkt.',
+  },
+  en: {
+    'item.scaffolds.label': 'Hints',
+    'item.scaffolds.show': 'Show hint {n}',
+    'item.scaffolds.points': 'pts',
+  },
+});
 
 import * as text from './text.js';
 import * as multipleChoice from './multiple_choice.js';
@@ -106,6 +119,85 @@ function mountFallback(container, ctx, reason) {
 }
 
 /**
+ * Scaffolding scaffolds (Starthilfen): when the item carries scaffolds and the pupil
+ * is actively answering (student mode, not disabled/review), render a hint bar
+ * above the item. Revealing a hint records its id in the response
+ * (`scaffoldsUsed`) so the server deducts the configured penalty in scoreItem().
+ */
+function withHintBar(container, ctx, instance) {
+  const item = ctx && ctx.item && typeof ctx.item === 'object' ? ctx.item : {};
+  const scaffolds = Array.isArray(item.scaffolds) ? item.scaffolds.filter((x) => x && x.text) : [];
+  const interactive = ctx.mode !== 'preview' && ctx.mode !== 'review' && ctx.disabled !== true;
+  if (!scaffolds.length || !interactive || !instance || typeof instance.getResponse !== 'function') {
+    return instance;
+  }
+  const used = new Set();
+  const bar = h('div.item-scaffolds');
+  bar.setAttribute('aria-label', t('item.scaffolds.label'));
+  const revealRow = h('div.item-scaffolds-revealed');
+  scaffolds.forEach((hint, index) => {
+    const penaltyLabel = Number(hint.penalty) > 0 ? ` (-${hint.penalty} ${t('item.scaffolds.points')})` : '';
+    const btn = h(
+      'button.btn.btn-sm.btn-secondary.item-hint-btn',
+      { type: 'button' },
+      h('span', { html: icon('lightbulb', { size: 15 }) }),
+      ` ${t('item.scaffolds.show', { n: index + 1 })}${penaltyLabel}`,
+    );
+    const revealed = h('p.item-hint-text', { hidden: true, text: hint.text });
+    btn.addEventListener('click', () => {
+      if (used.has(hint.id)) return;
+      used.add(hint.id);
+      btn.disabled = true;
+      revealed.hidden = false;
+    });
+    bar.appendChild(btn);
+    revealRow.appendChild(revealed);
+  });
+  bar.appendChild(revealRow);
+  container.prepend(bar);
+  // restore already-revealed scaffolds from a saved response
+  const saved = Array.isArray(ctx.response && ctx.response.scaffoldsUsed) ? ctx.response.scaffoldsUsed : [];
+  for (const id of saved) {
+    if (used.has(id)) continue;
+    used.add(id);
+  }
+  if (saved.length) {
+    bar.querySelectorAll('.item-hint-btn').forEach((btn, index) => {
+      if (used.has(scaffolds[index] && scaffolds[index].id)) btn.disabled = true;
+    });
+    scaffolds.forEach((hint, index) => {
+      if (used.has(hint.id)) {
+        const node = revealRow.children[index];
+        if (node) node.hidden = false;
+      }
+    });
+  }
+  const baseGetResponse = instance.getResponse.bind(instance);
+  const baseSetResponse = typeof instance.setResponse === 'function' ? instance.setResponse.bind(instance) : null;
+  return {
+    ...instance,
+    getResponse() {
+      const response = baseGetResponse() || {};
+      if (used.size) response.scaffoldsUsed = Array.from(used);
+      return response;
+    },
+    setResponse(response) {
+      if (baseSetResponse) baseSetResponse(response);
+      const ids = Array.isArray(response && response.scaffoldsUsed) ? response.scaffoldsUsed : [];
+      for (const id of ids) used.add(id);
+      scaffolds.forEach((hint, index) => {
+        if (used.has(hint.id)) {
+          const btn = bar.querySelectorAll('.item-hint-btn')[index];
+          if (btn) btn.disabled = true;
+          const node = revealRow.children[index];
+          if (node) node.hidden = false;
+        }
+      });
+    },
+  };
+}
+
+/**
  * Mount the renderer for `ctx.item.type` into `container`.
  * Unknown types and renderer crashes fall back to a visible notice.
  */
@@ -118,7 +210,7 @@ export function mountItem(container, ctx = {}) {
     return mountFallback(container, ctx, 'unknown_type');
   }
   try {
-    return module.mount(container, ctx);
+    return withHintBar(container, ctx, module.mount(container, ctx));
   } catch (error) {
     if (typeof console !== 'undefined' && console.error) {
       console.error(`[openwidgets] renderer failed for type "${module.type}"`, error);

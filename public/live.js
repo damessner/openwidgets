@@ -632,6 +632,7 @@ function createItemCard(item, index, readOnly = false) {
     disabled: readOnly,
     result: state.results[item.id] || null,
     showAnswers: reveal.show === true || reveal.items[item.id] === true,
+    settings: (state.session && state.session.settings) || state.settings || {},
   });
   views.set(item.id, { item, section, content, renderer });
 

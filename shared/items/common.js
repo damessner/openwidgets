@@ -124,6 +124,36 @@ export function normalizeFeedback(feedback) {
   };
 }
 
+export const LEVELS = ['G', 'M', 'E'];
+
+/** Differentiation level: G (grundlegend), M (mittel, default), E (erweitert). */
+export function normalizeLevel(level) {
+  return LEVELS.includes(level) ? level : undefined;
+}
+
+/**
+ * Scaffolding scaffolds (Starthilfen) with a point penalty each. A pupil who
+ * reveals a hint gets `penalty` points deducted (floor 0) — applied centrally
+ * in scoreItem() via response.scaffoldsUsed (array of hint ids).
+ */
+export function normalizeScaffolds(scaffolds) {
+  if (!Array.isArray(scaffolds)) return [];
+  const used = new Set();
+  const out = [];
+  for (const entry of scaffolds.slice(0, 10)) {
+    if (!entry || typeof entry !== 'object') continue;
+    const text = asString(entry.text).trim();
+    if (!text) continue;
+    const penalty = Math.min(10, Math.max(0, Number(entry.penalty) || 0));
+    out.push({
+      id: uniqueId(asString(entry.id).trim(), 'h', used, out.length),
+      text: text.slice(0, 500),
+      penalty,
+    });
+  }
+  return out;
+}
+
 /**
  * Normalize the fields every item has. `config` must already be normalized by
  * the type module. Returns a brand-new object (never mutates the input).
@@ -133,7 +163,9 @@ export function normalizeBaseItem(source, type, config, defaultPointsValue = 1) 
   // text defaults to 0 points (pure content) but may carry points when it
   // contains <<answer gaps>> (see text.js).
   const points = asPoints(src.points, defaultPointsValue);
-  return {
+  const level = normalizeLevel(src.level);
+  const scaffolds = normalizeScaffolds(src.scaffolds);
+  const out = {
     id: typeof src.id === 'string' && src.id.trim() ? src.id.trim() : shortId('it'),
     type,
     points,
@@ -142,7 +174,10 @@ export function normalizeBaseItem(source, type, config, defaultPointsValue = 1) 
     media: normalizeMedia(src.media),
     config: config && typeof config === 'object' && !Array.isArray(config) ? config : {},
     feedback: normalizeFeedback(src.feedback),
+    scaffolds,
   };
+  if (level) out.level = level;
+  return out;
 }
 
 /** Item-level validation shared by all types. */
@@ -172,19 +207,44 @@ export function validateBaseItem(item) {
   if (!item.config || typeof item.config !== 'object' || Array.isArray(item.config)) {
     errors.push('config: must be an object');
   }
+  if (item.level !== undefined && !LEVELS.includes(item.level)) {
+    errors.push('level: must be "G", "M" or "E"');
+  }
+  if (item.scaffolds !== undefined) {
+    if (!Array.isArray(item.scaffolds) || item.scaffolds.length > 10) {
+      errors.push('scaffolds: must be an array with at most 10 entries');
+    } else {
+      item.scaffolds.forEach((hint, index) => {
+        if (!hint || typeof hint !== 'object' || typeof hint.text !== 'string' || !hint.text.trim()) {
+          errors.push(`scaffolds[${index}].text: must be a non-empty string`);
+        } else if (hint.text.length > 500) {
+          errors.push(`scaffolds[${index}].text: must be at most 500 characters`);
+        }
+        if (hint && hint.penalty !== undefined && (!Number.isFinite(Number(hint.penalty)) || Number(hint.penalty) < 0 || Number(hint.penalty) > 10)) {
+          errors.push(`scaffolds[${index}].penalty: must be a number between 0 and 10`);
+        }
+      });
+    }
+  }
   return errors;
 }
 
 /** Fields every student payload may contain (no answers, no feedback). */
 export function sanitizeBaseItem(item) {
-  return {
+  // level + scaffolds are not secret: the student UI needs them (level badge,
+  // hint buttons with penalty). Answer keys stay server-side only.
+  const out = {
     id: item.id,
     type: item.type,
     points: roundScore(item.points),
     stem: item.stem,
     help: item.help,
     media: { ...item.media },
+    scaffolds: normalizeScaffolds(item.scaffolds),
   };
+  const level = normalizeLevel(item.level);
+  if (level) out.level = level;
+  return out;
 }
 
 /** Build a score() result object. */

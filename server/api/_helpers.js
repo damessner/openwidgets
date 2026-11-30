@@ -745,7 +745,7 @@ export function stepsForDefinition(definition) {
       id: page.id,
       title: page.title || `Page ${index + 1}`,
       itemIds: page.itemIds.slice(),
-      layout: resolvePageLayout(page, items),
+      layout: resolvePageLayout(page, items, definition && definition.settings),
     }));
   }
   return items.map((item, index) => ({

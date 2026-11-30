@@ -70,6 +70,8 @@ export function normalizeCtx(ctx = {}) {
     reviewZones: Array.isArray(raw.reviewZones) ? raw.reviewZones : null,
     result:
       raw.result && typeof raw.result === 'object' && !Array.isArray(raw.result) ? raw.result : null,
+    // worksheet-level settings (accessibility.lrs syllable mode etc.)
+    settings: raw.settings && typeof raw.settings === 'object' && !Array.isArray(raw.settings) ? raw.settings : {},
   };
 }
 

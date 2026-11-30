@@ -206,21 +206,91 @@ function appendImage(parent, alt, url) {
   parent.appendChild(img);
 }
 
+/**
+ * Very small German syllable splitter for the LRS/UDL reading aid
+ * (accessibility.lrs): splits a word before a consonant cluster that follows
+ * a vowel, keeping common prefixes attached to the first syllable.
+ * Visual aid only — never changes the underlying text.
+ */
+export function syllabifyWord(word) {
+  if (!word || word.length < 4) return [word];
+  const prefixes = ['ge', 'be', 'ver', 'ent', 'emp', 'er', 'zer', 'über', 'unter', 'vor', 'zu'];
+  let rest = word;
+  let head = '';
+  const lower = word.toLowerCase();
+  for (const p of prefixes) {
+    if (lower.startsWith(p) && word.length - p.length >= 3) {
+      head = word.slice(0, p.length);
+      rest = word.slice(p.length);
+      break;
+    }
+  }
+  const parts = [];
+  if (head) parts.push(head);
+  const re = /([aeiouäöüAEIOUÄÖÜ])([bcdfgjklmnpqrstvwxzß]{2,})/g;
+  let last = 0;
+  let m;
+  const chunks = [];
+  while ((m = re.exec(rest)) !== null) {
+    chunks.push(rest.slice(last, m.index + 2));
+    last = m.index + 2;
+  }
+  chunks.push(rest.slice(last));
+  for (const chunk of chunks) if (chunk) parts.push(chunk);
+  return parts.length ? parts : [word];
+}
+
+function appendTextNode(parent, value, options) {
+  if (options && options.syllables) {
+    const span = document.createElement('span');
+    span.className = 'rt-syllables';
+    const words = String(value).split(/(\s+)/);
+    for (const w of words) {
+      if (/^\s+$/.test(w) || w.length < 4) {
+        span.appendChild(document.createTextNode(w));
+      } else {
+        const parts = syllabifyWord(w);
+        parts.forEach((part, i) => {
+          if (i > 0) span.appendChild(document.createTextNode('·'));
+          span.appendChild(document.createTextNode(part));
+        });
+      }
+    }
+    parent.appendChild(span);
+    return;
+  }
+  parent.appendChild(document.createTextNode(value));
+}
+
 function appendInline(parent, text, options) {
-  // images ![alt](url) first (start with "!"), then gaps <<…>>, then bold/italic
-  const pattern = /(!\[[^\]]*\]\([^)]+\))|(<<[^<>]*>>)|(\*\*[^*]+\*\*|__[^_]+__|\*[^*]+\*|_[^_]+_)/g;
+  // images ![alt](url) first (start with "!"), then glossary [[word|def]],
+  // then gaps <<…>>, then bold/italic
+  const pattern = /(!\[[^\]]*\]\([^)]+\))|(\[\[[^\]]*\|[^\]]*\]\])|(<<[^<>]*>>)|(\*\*[^*]+\*\*|__[^_]+__|\*[^*]+\*|_[^_]+_)/g;
   let lastIndex = 0;
   let match;
   let gapCounter = options && options.gapCounter ? options.gapCounter : { n: 0 };
   while ((match = pattern.exec(text)) !== null) {
     if (match.index > lastIndex) {
-      parent.appendChild(document.createTextNode(text.slice(lastIndex, match.index)));
+      appendTextNode(parent, text.slice(lastIndex, match.index), options);
     }
     const token = match[0];
     if (match[1]) {
       const imgMatch = token.match(/^!\[([^\]]*)\]\(([^)]+)\)$/);
       appendImage(parent, imgMatch ? imgMatch[1] : '', imgMatch ? imgMatch[2] : '');
     } else if (match[2]) {
+      const glossMatch = token.match(/^\[\[([^\]|]*)\|([^\]]*)\]\]$/);
+      if (glossMatch) {
+        const gloss = document.createElement('span');
+        gloss.className = 'rt-gloss';
+        gloss.textContent = glossMatch[1];
+        const tip = document.createElement('span');
+        tip.className = 'rt-gloss-tip';
+        tip.setAttribute('role', 'tooltip');
+        tip.textContent = glossMatch[2];
+        gloss.appendChild(tip);
+        parent.appendChild(gloss);
+      }
+    } else if (match[3]) {
       gapCounter.n += 1;
       const gapId = `g${gapCounter.n}`;
       if (options && options.editableGaps) {
@@ -241,11 +311,11 @@ function appendInline(parent, text, options) {
         // print). Never render the raw answer as an input.
         parent.appendChild(document.createTextNode('⟨⟩'));
       }
-    } else if (token.startsWith('**') || token.startsWith('__')) {
+    } else if (match[4] && (token.startsWith('**') || token.startsWith('__'))) {
       const strong = document.createElement('strong');
       strong.textContent = token.slice(2, -2);
       parent.appendChild(strong);
-    } else {
+    } else if (match[4]) {
       const em = document.createElement('em');
       em.textContent = token.slice(1, -1);
       parent.appendChild(em);
@@ -253,7 +323,7 @@ function appendInline(parent, text, options) {
     lastIndex = match.index + token.length;
   }
   if (lastIndex < text.length) {
-    parent.appendChild(document.createTextNode(text.slice(lastIndex)));
+    appendTextNode(parent, text.slice(lastIndex), options);
   }
 }
 

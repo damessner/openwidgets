@@ -7,7 +7,7 @@ import { activityJson, definitionFromRow, requireParticipantAuth } from './_help
 import { chatJson, chatText, isLlmEnabled, isTtsAvailable, llmRateLimit, PROVIDERS, publicLlmConfig, resolveLlmConfig, saveLlmConfig } from '../llm/core.js';
 import { listVoices, MAX_TTS_CHARS, synthesizeSpeech } from '../llm/tts.js';
 import { assetJson, storeAssetBytes } from './assets.js';
-import { buildFeedbackPrompt, buildWorksheetPrompt, LENGTH_PRESETS, MIX_PRESETS, sanitizeFeedback, sanitizeGeneratedDefinition } from '../llm/prompts.js';
+import { buildFeedbackPrompt, buildRubricPrompt, buildWorksheetPrompt, LENGTH_PRESETS, MIX_PRESETS, sanitizeFeedback, sanitizeGeneratedDefinition, sanitizeRubric } from '../llm/prompts.js';
 import { getType } from '../../shared/items/index.js';
 import { itemIsScoreable } from '../../shared/activity.js';
 import { log } from '../config.js';
@@ -180,6 +180,36 @@ export function register(router) {
       dropped,
       total,
     });
+  });
+
+  // -------------------------------------------------------------------------
+  // Teacher editor: "✨ KI: Erwartungshorizont / Rubrik generieren" on manual
+  // items (long_answer / audio_answer / writing) — returns a rubric +
+  // model solution that the teacher stores on the item (never sent to
+  // students as an answer key; shown in the editor/grading teacher-side).
+  // -------------------------------------------------------------------------
+  const RUBRIC_LIMIT_PER_HOUR = 30;
+  router.post('/api/llm/generate-rubric', async (req, res) => {
+    assertSameOrigin(req);
+    const user = requireUser(req);
+    requireLlmEnabled();
+    llmRateLimit(`llm-rubric:${user.id}`, RUBRIC_LIMIT_PER_HOUR);
+    const body = await readJson(req, 16 * 1024);
+    const stem = String(body.stem || '').trim();
+    if (stem.length < 3 || stem.length > 4000) {
+      throw badRequest('validation_failed', 'stem must be 3–4000 characters', [
+        { path: 'stem', message: 'stem is required (3–4000 characters)' },
+      ]);
+    }
+    const type = ['long_answer', 'audio_answer', 'writing'].includes(body.type) ? body.type : 'long_answer';
+    const points = Math.min(100, Math.max(1, Number(body.points) || 3));
+    const level = ['G', 'M', 'E'].includes(body.level) ? body.level : 'M';
+    const locale = user.locale === 'en' ? 'en' : 'de';
+    const { system, user: prompt } = buildRubricPrompt({ locale, stem, type, points, level });
+    const raw = await chatJson({ system, user: prompt, temperature: 0.4 });
+    const rubric = sanitizeRubric(raw, { points });
+    log(`LLM: user ${user.id} generated rubric for ${type} (${rubric.rubric.length} criteria)`);
+    json(res, 200, rubric);
   });
 
   // -------------------------------------------------------------------------

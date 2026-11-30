@@ -62,8 +62,13 @@ export function mount(container, rawCtx) {
 
   if (displayText.trim()) {
     const body = h('div.item-text-content');
+    const richOptions = {
+      // LRS/UDL reading aid: syllable markers in text blocks (visual only)
+      syllables: !!(ctx.settings && ctx.settings.accessibility && ctx.settings.accessibility.lrs),
+    };
     if (hasGaps) {
       renderRichText(body, displayText, {
+        ...richOptions,
         editableGaps: true,
         readonlyGaps: readonly,
         gapValues: {},
@@ -75,7 +80,7 @@ export function mount(container, rawCtx) {
         gapInputs.set(input.dataset.gap, input);
       });
     } else {
-      renderRichText(body, displayText);
+      renderRichText(body, displayText, richOptions);
     }
     if (hasAudio && !hasGaps) {
       // audio attached → text is an optional read-along hint (collapsed)

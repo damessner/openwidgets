@@ -242,6 +242,46 @@ export function sanitizeWritingFeedback(raw, criteria = []) {
   return { summary, criteria: filtered };
 }
 
+/**
+ * Prompt for the editor's "✨ KI: Erwartungshorizont / Rubrik generieren"
+ * button on manual items (long_answer, audio_answer, writing): asks the model
+ * for a grading rubric + a model solution (teacher view only).
+ */
+export function buildRubricPrompt({ locale = 'de', stem = '', type = 'long_answer', points = 3, level = 'M' } = {}) {
+  const lang = localeName(locale);
+  const levelHint = { G: 'basic/grundlegend — simpler expectations', M: 'standard/mittel', E: 'advanced/erweitert — demanding expectations' }[level] || '';
+  const system = [
+    `You are a teaching assistant helping a teacher create a grading rubric for a ${type} task. Answer in ${lang}.`,
+    'Reply with JSON only, exactly this shape:',
+    '{"rubric":[{"label":"...","points":<number>,"desc":"..."}],"modelSolution":"..."}',
+    'rubric: 2–5 criteria whose points sum up to the item points; modelSolution: an exemplary answer the teacher can show/compare (never shown to students before submit unless showAnswers is on).',
+  ].join('\n');
+  const user = [
+    `Task (stem): ${String(stem || '').slice(0, 2000)}`,
+    `Item type: ${type}; points: ${points}; differentiation level: ${level}${levelHint ? ` (${levelHint})` : ''}.`,
+    `Language of rubric + model solution: ${lang}.`,
+  ].join('\n');
+  return { system, user };
+}
+
+/** Sanitize the model-generated rubric object (storage-safe, bounded). */
+export function sanitizeRubric(raw, { points = 3 } = {}) {
+  const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const rubric = (Array.isArray(src.rubric) ? src.rubric : [])
+    .slice(0, 5)
+    .map((entry) => ({
+      label: String((entry && entry.label) || '').trim().slice(0, 120),
+      points: Math.min(points, Math.max(0, Number((entry && entry.points) || 0) || 0)),
+      desc: String((entry && entry.desc) || '').trim().slice(0, 400),
+    }))
+    .filter((entry) => entry.label && entry.desc);
+  const modelSolution = String(src.modelSolution || '').trim().slice(0, 4000);
+  if (!rubric.length && !modelSolution) {
+    throw new HttpError(502, 'llm_invalid_output', 'The model returned an empty rubric');
+  }
+  return { rubric, modelSolution, generatedAt: new Date().toISOString() };
+}
+
 /** Sanitize a model-generated feedback object for storage/display. */
 export function sanitizeFeedback(raw) {
   const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};

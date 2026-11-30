@@ -21,7 +21,7 @@ import {
   rateLimited,
   readJson,
 } from '../lib/http.js';
-import { activityStats, itemIsScoreable, percentToGrade } from '../../shared/activity.js';
+import { activityStats, itemIsScoreable, normalizeSettings, percentToGrade } from '../../shared/activity.js';
 import { getType, sanitizeItem } from '../../shared/items/index.js';
 import {
   definitionFromRow,
@@ -130,6 +130,7 @@ function sessionJson(sessionRow, activityRow) {
     endedAt: sessionRow.status === 'done' ? sessionRow.updated_at : null,
     participantCount: all('SELECT COUNT(*) AS n FROM live_participants WHERE session_id = ?', sessionRow.id)[0].n,
     reveal: revealOf(sessionRow),
+    settings: normalizeSettings(definition ? definition.settings : null),
   };
 }
 

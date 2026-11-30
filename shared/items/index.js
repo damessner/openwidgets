@@ -90,6 +90,7 @@ function fallbackItem(source) {
     media: { type: 'none' },
     config: src.config && typeof src.config === 'object' && !Array.isArray(src.config) ? src.config : {},
     feedback: { correct: '', incorrect: '' },
+    scaffolds: [],
   };
 }
 
@@ -109,7 +110,27 @@ export function scoreItem(item, response) {
   const module = getType(item && item.type);
   if (!module) return { ...UNKNOWN_RESULT };
   try {
-    return module.score(module.normalizeItem(item), response);
+    const normalized = module.normalizeItem(item);
+    const result = module.score(normalized, response);
+    // Scaffolding hints: the pupil revealed scaffolds (response.scaffoldsUsed = [ids]);
+    // each revealed hint deducts its penalty from the auto score (floor 0).
+    const scaffolds = Array.isArray(normalized.scaffolds) ? normalized.scaffolds : [];
+    const usedIds = new Set(Array.isArray(response && response.scaffoldsUsed) ? response.scaffoldsUsed : []);
+    const penalty = scaffolds.reduce(
+      (sum, hint) => (usedIds.has(hint.id) ? sum + (Number(hint.penalty) || 0) : sum),
+      0,
+    );
+    if (penalty > 0 && result && Number(result.autoScore) > 0) {
+      const maxScore = Number(result.maxScore) || Number(normalized.points) || 0;
+      const autoScore = Math.max(0, Math.min(Number(result.autoScore) || 0, maxScore) - penalty);
+      return {
+        ...result,
+        autoScore,
+        correct: maxScore > 0 ? autoScore >= maxScore - 1e-9 : result.correct,
+        detail: { ...(result.detail || {}), scaffoldPenalty: penalty },
+      };
+    }
+    return result;
   } catch {
     return { ...UNKNOWN_RESULT };
   }

@@ -70,9 +70,14 @@ export function itemHasAudio(item) {
   return JSON.stringify(item.media).includes('audio');
 }
 
-export function resolvePageLayout(page, items) {
+export function resolvePageLayout(page, items, settings = null) {
   if (!page) return 'single';
   if (page.layout === 'split' || page.layout === 'single') return page.layout;
+  // "auto" may be overridden worksheet-wide (editor "Split-View Modus" toggle)
+  const fallback = settings && (settings.defaultPageLayout === 'split' || settings.defaultPageLayout === 'single')
+    ? settings.defaultPageLayout
+    : null;
+  if (fallback) return fallback;
   const byId = new Map((items || []).map((item) => [item.id, item]));
   const pageItems = page.itemIds.map((itemId) => byId.get(itemId)).filter(Boolean);
   const hasText = pageItems.some((item) => item.type === 'text' && !(Number(item.points) > 0));
@@ -125,7 +130,9 @@ export function defaultSettings() {
     // Name-based rejoin: typing the same name again resumes the in-progress
     // attempt (new token for the same participant) instead of starting over.
     nameRejoin: true,
-    accessibility: { tts: true, starQuestions: true, fontScale: true },
+    // Default layout for pages whose own layout is "auto" (editor Split-View toggle).
+    defaultPageLayout: 'auto',
+    accessibility: { tts: true, starQuestions: true, fontScale: true, lrs: false },
   };
 }
 
@@ -159,10 +166,13 @@ export function normalizeSettings(settings) {
     pagesMode: src.pagesMode === 'sequential' ? 'sequential' : 'free',
     pageMinPercent,
     nameRejoin: typeof src.nameRejoin === 'boolean' ? src.nameRejoin : true,
+    defaultPageLayout:
+      src.defaultPageLayout === 'split' || src.defaultPageLayout === 'single' ? src.defaultPageLayout : 'auto',
     accessibility: {
       tts: typeof accessibility.tts === 'boolean' ? accessibility.tts : true,
       starQuestions: typeof accessibility.starQuestions === 'boolean' ? accessibility.starQuestions : true,
       fontScale: typeof accessibility.fontScale === 'boolean' ? accessibility.fontScale : true,
+      lrs: typeof accessibility.lrs === 'boolean' ? accessibility.lrs : false,
     },
   };
 }

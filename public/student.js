@@ -1746,6 +1746,7 @@ function createItemCard(item, index, options = {}) {
     uploadAudio: state.token
       ? (blob, mime) => uploadParticipantAsset(blob, state.token, `aufnahme.${String(mime || 'audio/webm').split('/')[1]?.split(';')[0] || 'webm'}`)
       : undefined,
+    settings: state.settings || {},
     // writing renderer asks for an interim AI feedback loop through this callback
     requestFeedback: state.token
       ? (text) =>
@@ -2083,7 +2084,7 @@ function buildWorksheetScreen() {
   }
   // Split layout for reading pages (text left, tasks right; iPad landscape).
   const page = paged ? currentPage() : null;
-  const layout = page ? resolvePageLayout(page, items) : 'single';
+  const layout = page ? resolvePageLayout(page, items, state.settings) : 'single';
   if (layout === 'split') {
     const isTextBlock = (item) => item.type === 'text' && !(Number(item.points) > 0);
     const texts = restItems.filter(isTextBlock);
