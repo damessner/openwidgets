@@ -1,7 +1,17 @@
 # Worksheet Editor — Teacher Guide
 
-What you can do in the worksheet editor at `/teacher` → open (or create) an activity → **Editor** tab.
+What you can do in the worksheet editor at `/teacher/edit?id=…` ("Lehrplan Studio" layout).
 UI labels in the app are German; English equivalents are given in parentheses.
+
+## 0. Editor layout (Lehrplan Studio)
+
+- **Header**: OpenWidgets brand, worksheet title + status chip (Entwurf/Veröffentlicht), autosave indicator, nav (Übersicht / Editor / Vorschau & Drucken / Ergebnisse), actions (Verlauf, Schülersicht, Veröffentlichen, avatar).
+- **Sticky sub-header**: breadcrumb chip, **page pills** (one per page, with item counts, "+" adds a page — clicking a pill scrolls to that page's first item), **Übung/Prüfung mode toggle** (Prüfung = not practice + time limit in minutes), KI-Assistent (opens the AI wizard), Einstellungen (scrolls to the settings card), Druck-PDF, Bereitstellen (= publish dialog).
+- **Jump strip**: category anchors (Struktur & Text / Auto-Korrektur / Interaktiv & Visuell / Manuell & KI) with counts + total points.
+- **Scope card**: title (inline edit), description, chips (max points, task count), settings strip: Ablauf (frei/sequenziell), Bestehensgrenze %, Sofort-Feedback, Split-View (worksheet-wide default page layout), LRS-Silben.
+- **Item cards**: hover gutter (drag indicator), number, type pill (colored by category), points pill, **G/M/E level selector** on scored items, actions (up/down/duplicate/collapse/delete). Items are grouped into the four category sections.
+- **Bottom palette**: 4 categorized columns with all 19 types; click to insert at the selected position.
+- **Side panel** (wide screens): live item preview, full settings card (incl. template/locale, all switches, timer, accessibility incl. LRS), pages card (titles, per-page layout auto/single/split, item→page assignment).
 
 ## 1. Creating and opening a worksheet
 
@@ -52,7 +62,11 @@ Click **"+ Aufgabe hinzufügen"** to open the palette. Categories: *Struktur*, *
 
 Every item has an editor card with type-specific fields (question text, options, correct answer(s), alternatives, points, media, feedback text). Default points are editable per item.
 
-In the item list you can **reorder** (up/down arrows), **duplicate**, **collapse/expand**, and **delete** items.
+In the item list you can **reorder** (up/down arrows or the hover gutter), **duplicate**, **collapse/expand**, and **delete** items. Scored items additionally have:
+
+- **Niveau (G/M/E)**: differentiation level per item — G grundlegend, M mittel (default), E erweitert.
+- **Starthilfen (scaffolds)**: optional hints the pupil can reveal; each hint has a **point penalty** (0–10) that is deducted server-side when revealed (`response.scaffoldsUsed`). Hints are visible to pupils; answer keys are not.
+- **✨ KI: Erwartungshorizont generieren** (on Freitext / Audio-Antwort / Schreibaufgabe): calls `POST /api/llm/generate-rubric` and stores the rubric + a model solution on the item (`item.ai`, teacher-only — stripped from student payloads).
 
 ## 4. Text markup inside text blocks (and gap syntax)
 
@@ -64,6 +78,8 @@ Text blocks (`text` items) support a small markdown dialect:
 - Images: `![alt text](https://…)`
 - **Gaps (Lücken)**: `<<answer>>` — several alternatives separated by **`##`**: `<<answer##alternative##alt3>>` (a single `|` also still works as separator). One or more gaps make the text block scoreable; each gap is worth points (default 1 per gap). Empty answers do **not** count as answered.
 - `<<1>>`, `<<2>>` numbered gaps for fill_blanks-style numbering.
+- **Glossary (Inklusion/UDL)**: `[[Fachbegriff|Erklärung]]` renders the word with a dotted underline and a hover tooltip (e.g. `[[Thylakoid|Membransäckchen im Chloroplasten]]`).
+- **LRS-Silben**: with the LRS setting on (settings strip or accessibility), text blocks render words split into syllables with `·` markers (visual aid only).
 
 **Tip:** paste an image with **Ctrl+V** — inside a text field it is uploaded and inserted as `![alt](/assets/…)` markdown; pasted anywhere else in the editor it creates a new **image_boxes** ("Kästchen im Bild") item.
 
@@ -96,7 +112,8 @@ The **Seiten** card groups items into pages:
 | `timeLimitMinutes` | Zeitlimit (Minuten) | Optional overall timer |
 | `practice` | Übungsmodus (nicht gewertet) | Not graded / not in history as exam |
 | `nameRejoin` | Erneut mit gleichem Namen fortsetzen | Resume on rejoin with same name |
-| `accessibility` | Barrierefreiheit | `tts` (read-aloud), `starQuestions` (star difficult items), `fontScale` (A-/A+) |
+| `accessibility` | Barrierefreiheit | `tts` (read-aloud), `starQuestions` (star difficult items), `fontScale` (A-/A+), `lrs` (syllable markers in text) |
+| `defaultPageLayout` | Split-View Modus | worksheet-wide default for pages with layout `auto` (`auto`/`single`/`split`) |
 
 ## 7. Result view for pupils (what settings produce)
 
