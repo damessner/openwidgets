@@ -186,52 +186,49 @@ test('live fixes: reveal delivers solution lines only for revealed items', async
   await teacher.post(`/api/live/${liveCode}/control`, { action: 'end' });
 });
 
-test('live fixes: instant feedback is on by default, off hides per-item result but keeps scoring', async () => {
+test('live fixes: live default is NO instant feedback; teacher toggle enables it; results still scored', async () => {
   liveCode = await startLiveSession();
   const join = await teacher.post('/api/live/join', { code: liveCode, name: 'FeedbackKid' });
   const liveToken = join.json.token;
 
-  // default: session reports instantFeedback true (inherited from worksheet settings)
+  // live sessions are teacher-paced by default: instantFeedback OFF
   let me = await teacher.get('/api/live/participant', { liveToken });
-  assert.equal(me.json.session.instantFeedback, true);
+  assert.equal(me.json.session.instantFeedback, false);
 
-  // save a correct answer → result visible
+  // save a correct answer → stored + scored, but result withheld from the pupil
   let save = await teacher.put('/api/live/participant/responses/q1', { response: { selected: ['c1'] } }, { liveToken });
-  assert.equal(save.status, 200, save.text);
-  assert.equal(save.json.result.correct, true);
-  me = await teacher.get('/api/live/participant', { liveToken });
-  assert.equal(me.json.responses.find((r) => r.itemId === 'q1').result.correct, true);
-
-  // teacher turns instant feedback OFF for this session
-  const off = await teacher.post(`/api/live/${liveCode}/feedback`, { instantFeedback: false });
-  assert.equal(off.status, 200, off.text);
-  assert.equal(off.json.instantFeedback, false);
-  assert.equal(off.json.session.instantFeedback, false);
-
-  // new save: stored + scored (teacher stats), but no result in response or payload
-  save = await teacher.put('/api/live/participant/responses/q2', { response: { text: 'Paris' } }, { liveToken });
   assert.equal(save.status, 200, save.text);
   assert.equal(save.json.saved, true);
   assert.equal(save.json.result, null);
-  assert.equal(save.json.score, 2); // q1 (1) + q2 (1) — scoring still happens
+  assert.equal(save.json.score, 1);
   me = await teacher.get('/api/live/participant', { liveToken });
-  const r1 = me.json.responses.find((r) => r.itemId === 'q1');
-  const r2 = me.json.responses.find((r) => r.itemId === 'q2');
-  assert.equal(r1.result, null, 'results withheld while feedback off');
-  assert.equal(r2.result, null);
-  assert.equal(me.json.session.instantFeedback, false);
+  assert.equal(me.json.responses.find((r) => r.itemId === 'q1').result, null);
 
-  // teacher stats still see correct answers
-  const tstate = await teacher.get(`/api/live/${liveCode}/teacher`);
+  // teacher stats still see the correct answer
+  let tstate = await teacher.get(`/api/live/${liveCode}/teacher`);
   assert.equal(tstate.json.stats.items.find((i) => i.itemId === 'q1').correct, 1);
-  assert.equal(tstate.json.stats.items.find((i) => i.itemId === 'q2').correct, 1);
 
-  // null → inherit worksheet setting again (default true)
+  // teacher turns instant feedback ON for this session → results visible
+  const on = await teacher.post(`/api/live/${liveCode}/feedback`, { instantFeedback: true });
+  assert.equal(on.status, 200, on.text);
+  assert.equal(on.json.instantFeedback, true);
+  assert.equal(on.json.session.instantFeedback, true);
+  save = await teacher.put('/api/live/participant/responses/q2', { response: { text: 'Paris' } }, { liveToken });
+  assert.equal(save.json.result.correct, true);
+  me = await teacher.get('/api/live/participant', { liveToken });
+  assert.equal(me.json.responses.find((r) => r.itemId === 'q2').result.correct, true);
+
+  // explicit OFF again → withheld
+  const off = await teacher.post(`/api/live/${liveCode}/feedback`, { instantFeedback: false });
+  assert.equal(off.json.instantFeedback, false);
+  save = await teacher.put('/api/live/participant/responses/q2', { response: { text: 'London' } }, { liveToken });
+  assert.equal(save.json.result, null);
+  assert.equal(save.json.score, 1); // q1 (1) + q2 now wrong (0)
+
+  // null → back to the live default (off)
   const reset = await teacher.post(`/api/live/${liveCode}/feedback`, { instantFeedback: null });
   assert.equal(reset.status, 200, reset.text);
-  assert.equal(reset.json.instantFeedback, true);
-  save = await teacher.put('/api/live/participant/responses/q2', { response: { text: 'London' } }, { liveToken });
-  assert.equal(save.json.result.correct, false); // result visible again
+  assert.equal(reset.json.instantFeedback, false);
 
   // invalid payload rejected
   const bad = await teacher.post(`/api/live/${liveCode}/feedback`, { instantFeedback: 'yes' });
@@ -240,13 +237,13 @@ test('live fixes: instant feedback is on by default, off hides per-item result b
   await teacher.post(`/api/live/${liveCode}/control`, { action: 'end' });
 });
 
-test('live fixes: worksheet setting instantFeedback=false is inherited by new sessions', async () => {
+test('live fixes: live default is off even when the worksheet enables instant feedback', async () => {
   const definition = {
     v: 1,
     template: 'worksheet',
     locale: 'en',
-    title: 'No-instant-feedback mock',
-    settings: { instantFeedback: false },
+    title: 'Instant-feedback worksheet mock',
+    settings: { instantFeedback: true },
     items: [
       { id: 'q1', type: 'multiple_choice', points: 1, stem: '1+1?', config: { multi: false, shuffle: false, choices: [{ id: 'c1', text: '2', correct: true }, { id: 'c2', text: '3' }] } },
     ],
@@ -258,16 +255,17 @@ test('live fixes: worksheet setting instantFeedback=false is inherited by new se
 
   const create = await teacher.post(`/api/assignments/${pub.json.assignment.id}/live`, {});
   const code = create.json.session.code;
-  assert.equal(create.json.session.instantFeedback, false, 'session inherits worksheet setting');
+  // live is teacher-paced: no instant results even though the worksheet enables it
+  assert.equal(create.json.session.instantFeedback, false);
   await teacher.post(`/api/live/${code}/control`, { action: 'start' });
   const join = await teacher.post('/api/live/join', { code, name: 'QuietKid' });
   const liveToken = join.json.token;
   const save = await teacher.put('/api/live/participant/responses/q1', { response: { selected: ['c1'] } }, { liveToken });
   assert.equal(save.status, 200, save.text);
-  assert.equal(save.json.result, null, 'no per-item result when inherited setting is off');
+  assert.equal(save.json.result, null, 'no per-item result by default in live');
   assert.equal(save.json.score, 1);
 
-  // explicit session override wins over the worksheet setting
+  // explicit session override wins
   const on = await teacher.post(`/api/live/${code}/feedback`, { instantFeedback: true });
   assert.equal(on.json.instantFeedback, true);
   const save2 = await teacher.put('/api/live/participant/responses/q1', { response: { selected: ['c2'] } }, { liveToken });

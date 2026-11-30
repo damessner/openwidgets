@@ -361,7 +361,16 @@ test('live session: create, join by name, rejoin, teacher controls, stats, lock'
   assert.equal(lockedSave.status, 409);
   assert.equal(lockedSave.json.error.code, 'item_locked');
 
-  // answer q1 correctly → stats update
+  // live default: instant feedback OFF → autosave is scored but result withheld
+  const saveHidden = await teacher.put('/api/live/participant/responses/q1', { response: { selected: ['c1'] } }, { liveToken });
+  assert.equal(saveHidden.status, 200, saveHidden.text);
+  assert.equal(saveHidden.json.result, null);
+  assert.equal(saveHidden.json.score, 1);
+
+  // teacher enables instant feedback for this session → result visible again
+  const fb = await teacher.post(`/api/live/${liveCode}/feedback`, { instantFeedback: true });
+  assert.equal(fb.status, 200, fb.text);
+  assert.equal(fb.json.instantFeedback, true);
   const save = await teacher.put('/api/live/participant/responses/q1', { response: { selected: ['c1'] } }, { liveToken });
   assert.equal(save.status, 200, save.text);
   assert.equal(save.json.result.correct, true);

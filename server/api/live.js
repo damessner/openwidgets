@@ -111,16 +111,17 @@ function lastCheckOf(sessionRow) {
 }
 
 /**
- * Effective instant-feedback flag for a live session: the per-session override
- * (live_sessions.instant_feedback, NULL = inherit) wins over the worksheet's
- * settings.instantFeedback. While off, responses are still scored server-side
- * (teacher stats/CSV keep working) but pupils never receive per-item results.
+ * Effective instant-feedback flag for a live session. Live is teacher-paced by
+ * default: with no per-session override (instant_feedback NULL), pupils get NO
+ * per-item results on autosave — they only see them when the teacher clicks
+ * "check" (which pushes results explicitly) or after the session ends. The
+ * teacher can enable instant feedback for the session via the control room.
+ * While off, responses are still scored server-side (stats/CSV keep working).
  */
 function instantFeedbackOf(sessionRow, activityRow) {
   if (sessionRow.instant_feedback === 1 || sessionRow.instant_feedback === true) return true;
   if (sessionRow.instant_feedback === 0 || sessionRow.instant_feedback === false) return false;
-  const definition = activityRow ? definitionFromRow(activityRow) : null;
-  return normalizeSettings(definition ? definition.settings : null).instantFeedback !== false;
+  return false;
 }
 
 function sessionJson(sessionRow, activityRow) {
