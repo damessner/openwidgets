@@ -190,8 +190,10 @@ export function buildWritingFeedbackPrompt({ locale = 'de', gradeLevel = '', cri
   const system = [
     `You are a supportive school teacher giving formative feedback on a pupil's written text in ${lang}.`,
     'Answer with a single JSON object and NOTHING else:',
-    '{"summary": string, "criteria": [{"id": string, "label": string, "met": number, "comment": string, "tip": string}]}',
+    '{"summary": string, "nextStep": string, "criteria": [{"id": string, "label": string, "met": number, "comment": string, "tip": string}], "errorTags": [{"code": string, "quote": string, "note": string}]}',
     'Rules:',
+    `- "nextStep": one concrete, personalized next learning step in ${lang} (what to practice next, e.g. an exercise type).`,
+    `- "errorTags": the most important mistakes in THIS draft, each with "code" from the fixed taxonomy below, the exact "quote" from the pupil's text (max 60 chars), and a short "note" in ${lang} explaining the fix. Max 12 tags, most important first. Taxonomy: R=Rechtschreibung/spelling, G=Grammatik/grammar, W=Wortschatz oder L1-Deutsch/vocabulary or German interference, SB=Satzbau oder Form/sentence structure or form, Z=Zeichensetzung oder Großschreibung/punctuation or capitalization, A=Aufgabe oder Inhalt/does not address the task or content. Use "A" only for task/content problems; otherwise prefer the specific code.`,
     `- "summary": 2–4 sentences in ${lang}, addressed to the pupil ("du"), naming strengths and the most important next step. Encouraging, no grades.`,
     `- "criteria": exactly one entry per criterion id given below, same order. "met" is a number 0..1 (how well the criterion is met in THIS draft).`,
     `- "comment": 1–2 sentences per criterion in ${lang}, specific to the text. "tip": one concrete, actionable revision tip per criterion.`,
@@ -212,6 +214,46 @@ export function buildWritingFeedbackPrompt({ locale = 'de', gradeLevel = '', cri
   ].filter(Boolean).join('\n\n');
 
   return { system, user };
+}
+
+/** Error-tag taxonomy used by the writing feedback (Korrekturblatt categories). */
+export const ERROR_CODES = new Set(['R', 'G', 'W', 'SB', 'Z', 'A']);
+export const ERROR_CODE_LABELS = {
+  de: { R: 'Rechtschreibung', G: 'Grammatik', W: 'Wortschatz / Deutsch (L1)', SB: 'Satzbau / Form', Z: 'Zeichensetzung / Großschreibung', A: 'Aufgabe / Inhalt' },
+  en: { R: 'Spelling', G: 'Grammar', W: 'Vocabulary / German (L1)', SB: 'Sentence structure / form', Z: 'Punctuation / capitalization', A: 'Task / content' },
+};
+
+/**
+ * OCR prompt: transcribe a photo of a handwritten pupil text VERBATIM —
+ * keep spelling/grammar mistakes (the teacher corrects them, not the OCR),
+ * mark unreadable words as [?], keep paragraph line breaks.
+ */
+export function buildOcrPrompt({ locale = 'de' } = {}) {
+  const lang = localeName(locale);
+  const system = [
+    'You are a precise OCR engine for handwritten school essays. Answer with a single JSON object and NOTHING else:',
+    '{"text": string, "confidence": number, "language": string}',
+    'Rules:',
+    '- "text": the complete transcription, VERBATIM — do NOT correct spelling, grammar or capitalization; do NOT translate, summarize or add anything.',
+    '- Keep the paragraph/line structure of the original. Mark unreadable words as [?].',
+    '- "confidence": 0..1 how certain you are about the transcription overall.',
+    '- "language": the detected language of the handwriting (e.g. "de", "en").',
+    `- If the image contains no readable handwriting, return {"text": "", "confidence": 0, "language": ""}. Answer language for any notes: ${lang}.`,
+  ].join('\n');
+  const user = 'Transcribe the handwritten text in this image verbatim (keep errors, mark unreadable words as [?]):';
+  return { system, user };
+}
+
+/** Sanitize the OCR model result: bounded plain text + confidence. */
+export function sanitizeOcrResult(raw) {
+  const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const text = String(src.text || '').replace(/```/g, '').trim().slice(0, 20000);
+  const conf = Number(src.confidence);
+  return {
+    text,
+    confidence: Number.isFinite(conf) ? Math.max(0, Math.min(1, conf)) : null,
+    language: String(src.language || '').slice(0, 8),
+  };
 }
 
 /** Sanitize a model-generated writing feedback object for storage/display. */
@@ -236,10 +278,23 @@ export function sanitizeWritingFeedback(raw, criteria = []) {
   }
   // keep only criteria the teacher defined
   const filtered = outCriteria.filter((c) => byId.has(c.id));
+  const nextStep = String(src.nextStep || '').trim().slice(0, 500);
+  const errorTags = (Array.isArray(src.errorTags) ? src.errorTags : [])
+    .slice(0, 12)
+    .map((t) => {
+      const entry = t && typeof t === 'object' ? t : {};
+      const code = String(entry.code || '').toUpperCase();
+      return {
+        code: ERROR_CODES.has(code) ? code : null,
+        quote: String(entry.quote || '').trim().slice(0, 80),
+        note: String(entry.note || '').trim().slice(0, 300),
+      };
+    })
+    .filter((t) => t.code && (t.quote || t.note));
   if (!summary && filtered.length === 0) {
     throw new HttpError(502, 'llm_invalid_output', 'The model returned an empty writing feedback');
   }
-  return { summary, criteria: filtered };
+  return { summary, nextStep, criteria: filtered, errorTags };
 }
 
 /**

@@ -3,7 +3,7 @@
 // POST /api/llm/writing-feedback and resolves with the sanitized feedback
 // { summary, criteria: [{id,label,met,comment,tip}], loop }. In review mode
 // ctx.writingFeedback shows the stored final feedback.
-import { registerMessages, t } from '../lib/i18n.js';
+import { registerMessages, t, getLocale } from '../lib/i18n.js';
 import { h, clear, renderRichText } from '../lib/dom.js';
 import { findUsedWords } from '/shared/items/writing.js';
 import {
@@ -51,6 +51,13 @@ registerMessages({
     'item.writing.hints_next': 'Weiter',
     'item.writing.hints_start': 'Los geht’s — Text schreiben',
     'item.writing.wordbox_feedback': 'Wortbox: verwendet: {used} · fehlt noch: {missing}',
+    'item.writing.ocr_button': '📷 Foto hochladen (OCR)',
+    'item.writing.ocr_loading': 'Text wird erkannt …',
+    'item.writing.ocr_done': '{count} Wörter übernommen — bitte kurz prüfen und Fehler korrigieren.',
+    'item.writing.ocr_empty': 'Kein Text auf dem Foto erkannt — bitte näher/schärfer fotografieren.',
+    'item.writing.ocr_error': 'Foto konnte nicht gelesen werden. Versuch es erneut.',
+    'item.writing.next_step': 'Nächster Schritt',
+    'item.writing.error_tags': 'Fehler im Text',
   },
   en: {
     'item.writing.legend': 'Write your text.',
@@ -77,6 +84,13 @@ registerMessages({
     'item.writing.hints_next': 'Next',
     'item.writing.hints_start': 'Let’s go — start writing',
     'item.writing.wordbox_feedback': 'Word box: used: {used} · still missing: {missing}',
+    'item.writing.ocr_button': '📷 Upload photo (OCR)',
+    'item.writing.ocr_loading': 'Recognizing text …',
+    'item.writing.ocr_done': '{count} words inserted — please check and fix OCR mistakes.',
+    'item.writing.ocr_empty': 'No text recognized on the photo — take a closer/sharper picture.',
+    'item.writing.ocr_error': 'Could not read the photo. Try again.',
+    'item.writing.next_step': 'Next step',
+    'item.writing.error_tags': 'Mistakes in the text',
   },
 });
 
@@ -104,6 +118,11 @@ function highlightUsedWords(escapedText, usedWords) {
   }
   return `${out}\n`;
 }
+
+const ERROR_LABELS = {
+  de: { R: 'Rechtschreibung', G: 'Grammatik', W: 'Wortschatz/Deutsch', SB: 'Satzbau/Form', Z: 'Zeichen/Groß', A: 'Aufgabe/Inhalt' },
+  en: { R: 'Spelling', G: 'Grammar', W: 'Vocabulary/German', SB: 'Structure/form', Z: 'Punctuation/case', A: 'Task/content' },
+};
 
 function metLabel(met) {
   if (met >= 0.85) return t('item.writing.criteria_met');
@@ -150,6 +169,24 @@ function renderFeedbackPanel(host, feedback, titleKey) {
       if (criterion.tip) card.appendChild(h('p.small.muted.mb-0', h('strong', { text: `${t('item.writing.tip')}: ` }), criterion.tip));
       host.appendChild(card);
     }
+  }
+  if (Array.isArray(feedback.errorTags) && feedback.errorTags.length) {
+    const labels = ERROR_LABELS[getLocale() === 'en' ? 'en' : 'de'] || ERROR_LABELS.de;
+    const tagBox = h('div.ai-exercise.writing-errortags');
+    tagBox.appendChild(h('p.label.mb-1', { text: t('item.writing.error_tags') }));
+    for (const tag of feedback.errorTags) {
+      const row = h('div.row.gap-1.wrap.mb-1.items-start',
+        h('span.badge.tiny.badge-danger', { text: tag.code || '?' }),
+        h('span.small', { text: labels[tag.code] || tag.code || '' }),
+        tag.quote ? h('span.small.muted', { text: `„${tag.quote}“` }) : null,
+      );
+      if (tag.note) row.appendChild(h('span.small', { text: `— ${tag.note}` }));
+      tagBox.appendChild(row);
+    }
+    host.appendChild(tagBox);
+  }
+  if (feedback.nextStep) {
+    host.appendChild(h('p.small.mt-2.mb-0', h('strong', { text: `${t('item.writing.next_step')}: ` }), feedback.nextStep));
   }
 }
 
@@ -270,6 +307,8 @@ export function mount(container, rawCtx) {
 
   // custom callbacks are passed on the raw ctx (normalizeCtx keeps only the core fields)
   const requestFeedback = typeof rawCtx.requestFeedback === 'function' ? rawCtx.requestFeedback : null;
+  const uploadAsset = typeof rawCtx.uploadAsset === 'function' ? rawCtx.uploadAsset : null;
+  const requestOcr = typeof rawCtx.requestOcr === 'function' ? rawCtx.requestOcr : null;
   const storedFeedback = rawCtx.writingFeedback && typeof rawCtx.writingFeedback === 'object' ? rawCtx.writingFeedback : null;
 
   if (ctx.mode === 'review') {
@@ -302,6 +341,47 @@ export function mount(container, rawCtx) {
     feedbackHost.appendChild(errorBox);
   } else if (!readonly && config.allowLoops === false) {
     feedbackHost.appendChild(h('p.small.muted', { text: t('item.writing.loops_disabled') }));
+  }
+
+  // Photo → OCR → text (handwritten essays): only in editable student mode with callbacks.
+  if (!readonly && ctx.mode !== 'review' && uploadAsset && requestOcr) {
+    const fileInput = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp', hidden: true });
+    const ocrStatus = h('span.tiny.muted');
+    const ocrBtn = h('button.btn.btn-secondary.btn-sm.writing-ocr-button', { type: 'button' },
+      '📷 ' + t('item.writing.ocr_button'));
+    ocrBtn.addEventListener('click', () => fileInput.click());
+    fileInput.addEventListener('change', async () => {
+      const file = fileInput.files && fileInput.files[0];
+      fileInput.value = '';
+      if (!file) return;
+      ocrBtn.disabled = true;
+      ocrBtn.textContent = '📷 ' + t('item.writing.ocr_loading');
+      ocrStatus.textContent = '';
+      try {
+        const uploaded = await uploadAsset(file);
+        const asset = uploaded && uploaded.asset;
+        if (!asset || !asset.id) throw new Error('upload_failed');
+        const result = await requestOcr(asset.id);
+        const text = result && typeof result.text === 'string' ? result.text.trim() : '';
+        if (!text) {
+          ocrStatus.textContent = t('item.writing.ocr_empty');
+        } else {
+          textarea.value = textarea.value && textarea.value.trim()
+            ? `${textarea.value.replace(/\s+$/, '')}\n\n${text}`
+            : text;
+          updateCount();
+          updateWordbox();
+          textarea.dispatchEvent(new Event('input', { bubbles: true }));
+          ocrStatus.textContent = t('item.writing.ocr_done', { count: wordCount(text) });
+        }
+      } catch (error) {
+        ocrStatus.textContent = t('item.writing.ocr_error');
+      } finally {
+        ocrBtn.disabled = false;
+        ocrBtn.textContent = '📷 ' + t('item.writing.ocr_button');
+      }
+    });
+    field.appendChild(h('div.row.gap-2.mt-2.items-center.wrap', ocrBtn, fileInput, ocrStatus));
   }
 
   if (readonly && ctx.mode !== 'review') {

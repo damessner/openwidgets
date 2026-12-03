@@ -190,15 +190,30 @@ test('participant assets: audio upload works with token; image rejected; anon re
   assert.equal(serve.status, 200);
   assert.equal(serve.headers.get('content-type'), 'audio/webm');
 
-  // image upload rejected (audio only)
-  const img = await req('/api/participant/assets?filename=x.png', {
+  // image upload OK (photos for OCR of handwritten texts) — stored as-is
+  const PNG_1PX = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
+    'base64',
+  );
+  const img = await req('/api/participant/assets?filename=essay.png', {
     method: 'POST',
     token,
     contentType: 'image/png',
-    body: Buffer.from([0x89, 0x50, 0x4e, 0x47]),
+    body: PNG_1PX,
   });
-  assert.equal(img.status, 400);
-  assert.equal(img.json.error.code, 'unsupported_type');
+  assert.equal(img.status, 201, img.text);
+  assert.equal(img.json.asset.mime, 'image/png');
+  assert.match(img.json.asset.url, /^\/assets\//);
+
+  // other types (e.g. SVG for XSS) still rejected
+  const svg = await req('/api/participant/assets?filename=x.svg', {
+    method: 'POST',
+    token,
+    contentType: 'image/svg+xml',
+    body: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"></svg>'),
+  });
+  assert.equal(svg.status, 400);
+  assert.equal(svg.json.error.code, 'unsupported_type');
 
   // no token + not logged in -> 401
   const anon = await req('/api/participant/assets?filename=x.webm', {

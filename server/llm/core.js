@@ -189,7 +189,19 @@ export function isTtsAvailable() {
 // Provider request/response mapping
 // ---------------------------------------------------------------------------
 
-function geminiRequest(cfg, { system, user, temperature }) {
+/** Optional image part for vision requests: { mime, base64 }. */
+function imagePart(image) {
+  if (!image || typeof image !== 'object') return null;
+  const mime = String(image.mime || '');
+  const base64 = String(image.base64 || '');
+  if (!/^image\/(png|jpe?g|webp|gif)$/i.test(mime) || !base64) return null;
+  return { mime, base64 };
+}
+
+function geminiRequest(cfg, { system, user, temperature, image }) {
+  const img = imagePart(image);
+  const parts = [{ text: user }];
+  if (img) parts.push({ inlineData: { mimeType: img.mime, data: img.base64 } });
   const base = cfg.baseUrl.replace(/\/+$/, '');
   const model = encodeURIComponent(cfg.model);
   return {
@@ -199,7 +211,7 @@ function geminiRequest(cfg, { system, user, temperature }) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: system }] },
-        contents: [{ role: 'user', parts: [{ text: user }] }],
+        contents: [{ role: 'user', parts }],
         generationConfig: {
           temperature,
           responseMimeType: 'application/json',
@@ -209,8 +221,15 @@ function geminiRequest(cfg, { system, user, temperature }) {
   };
 }
 
-function openRouterRequest(cfg, { system, user, temperature }) {
+function openRouterRequest(cfg, { system, user, temperature, image }) {
   const base = cfg.baseUrl.replace(/\/+$/, '');
+  const img = imagePart(image);
+  const userContent = img
+    ? [
+        { type: 'text', text: user },
+        { type: 'image_url', image_url: { url: `data:${img.mime};base64,${img.base64}` } },
+      ]
+    : user;
   return {
     url: `${base}/api/v1/chat/completions`,
     init: {
@@ -227,14 +246,21 @@ function openRouterRequest(cfg, { system, user, temperature }) {
         response_format: { type: 'json_object' },
         messages: [
           { role: 'system', content: system },
-          { role: 'user', content: user },
+          { role: 'user', content: userContent },
         ],
       }),
     },
   };
 }
 
-function mistralRequest(cfg, { system, user, temperature }) {
+function mistralRequest(cfg, { system, user, temperature, image }) {
+  const img = imagePart(image);
+  const userContent = img
+    ? [
+        { type: 'text', text: user },
+        { type: 'image_url', image_url: { url: `data:${img.mime};base64,${img.base64}` } },
+      ]
+    : user;
   // Mistral's /v1/chat/completions is OpenAI-compatible.
   const base = cfg.baseUrl.replace(/\/+$/, '');
   return {
@@ -251,7 +277,7 @@ function mistralRequest(cfg, { system, user, temperature }) {
         response_format: { type: 'json_object' },
         messages: [
           { role: 'system', content: system },
-          { role: 'user', content: user },
+          { role: 'user', content: userContent },
         ],
       }),
     },
@@ -298,8 +324,12 @@ const cache = new Map(); // key -> { at, value }
 const CACHE_TTL_MS = 15 * 60 * 1000;
 const CACHE_MAX = 200;
 
-function cacheKey(cfg, system, user) {
-  const hash = crypto.createHash('sha256').update(`${cfg.provider}|${cfg.model}|${system}\n${user}`).digest('hex');
+function cacheKey(cfg, system, user, image) {
+  const img = imagePart(image);
+  const hash = crypto.createHash('sha256')
+    .update(`${cfg.provider}|${cfg.model}|${system}\n${user}`)
+    .update(img ? crypto.createHash('sha256').update(img.base64).digest('hex') : '')
+    .digest('hex');
   return hash;
 }
 
@@ -307,12 +337,12 @@ function cacheKey(cfg, system, user) {
  * Send a system+user prompt and parse the answer as a JSON object.
  * `fetchImpl` is injectable for tests.
  */
-export async function chatJson({ system, user, temperature = 0.4, fetchImpl = globalThis.fetch } = {}) {
+export async function chatJson({ system, user, temperature = 0.4, image = null, fetchImpl = globalThis.fetch } = {}) {
   const cfg = resolveLlmConfig();
   if (!cfg.enabled || !cfg.providerKnown) throw new HttpError(409, 'llm_disabled', 'LLM integration is disabled');
   if (!cfg.apiKey) throw new HttpError(409, 'llm_no_key', 'No LLM API key configured (admin settings)');
 
-  const key = cacheKey(cfg, system, user);
+  const key = cacheKey(cfg, system, user, image);
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.value;
   if (cache.size >= CACHE_MAX) {
@@ -322,8 +352,8 @@ export async function chatJson({ system, user, temperature = 0.4, fetchImpl = gl
 
   const build = cfg.provider === 'gemini' ? geminiRequest : cfg.provider === 'mistral' ? mistralRequest : openRouterRequest;
   const parse = cfg.provider === 'gemini' ? parseGeminiResponse : parseOpenRouterResponse;
-  const { url, init } = build(cfg, { system, user, temperature });
-  init.signal = AbortSignal.timeout(60_000);
+  const { url, init } = build(cfg, { system, user, temperature, image });
+  init.signal = AbortSignal.timeout(imagePart(image) ? 120_000 : 60_000);
 
   let response;
   try {

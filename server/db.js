@@ -310,7 +310,7 @@ CREATE INDEX IF NOT EXISTS idx_live_audio_plays_session ON live_audio_plays(sess
 
 export const db = new DatabaseSync(config.dbPath);
 
-const SCHEMA_VERSION = 13;
+const SCHEMA_VERSION = 14;
 
 /**
  * Migration ladder. When the schema changes in v0.2+, append
@@ -573,6 +573,25 @@ const MIGRATIONS = [
       if (!cols.includes('instant_feedback')) {
         db.exec('ALTER TABLE live_sessions ADD COLUMN instant_feedback INTEGER');
       }
+    },
+  },
+  {
+    version: 14,
+    up() {
+      // Teacher-side OCR transcripts of handwritten pupil essays (photo → text),
+      // one active transcript per participant + writing item.
+      db.exec(`CREATE TABLE IF NOT EXISTS writing_transcripts (
+        id TEXT PRIMARY KEY,
+        assignment_id TEXT NOT NULL REFERENCES assignments(id) ON DELETE CASCADE,
+        participant_id TEXT NOT NULL REFERENCES participants(id) ON DELETE CASCADE,
+        item_id TEXT NOT NULL,
+        asset_id TEXT REFERENCES assets(id) ON DELETE SET NULL,
+        text TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        UNIQUE (participant_id, item_id)
+      )`);
+      db.exec('CREATE INDEX IF NOT EXISTS idx_writing_transcripts_assignment ON writing_transcripts(assignment_id)');
     },
   },
 ];

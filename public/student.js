@@ -1753,6 +1753,13 @@ function createItemCard(item, index, options = {}) {
           post('/api/llm/writing-feedback', { itemId: item.id, text }, { headers: participantHeaders(state.token) })
             .then((data) => data.feedback)
       : undefined,
+    // photo of a handwritten text → upload as participant asset → OCR → text
+    uploadAsset: state.token
+      ? (file) => uploadParticipantAsset(file, state.token, file.name || `foto-${Date.now()}.jpg`)
+      : undefined,
+    requestOcr: state.token
+      ? (assetId) => post('/api/llm/writing-ocr', { assetId }, { headers: participantHeaders(state.token) })
+      : undefined,
     // vocabulary trainer (quiz/spell): check one entry server-side and return
     // the student-safe per-entry result { correct, given } (never the answer key)
     checkEntry: state.token

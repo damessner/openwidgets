@@ -85,7 +85,7 @@ function sanitizeFilename(value) {
   return cleaned || 'datei';
 }
 
-function assetFile(id) {
+export function assetFile(id) {
   return safeJoin(config.assetsDir, `/${id}`);
 }
 
@@ -223,34 +223,39 @@ export function register(router) {
     assertParticipantUploadAllowed(participant ? `p:${participant.id}` : `s:${student.id}`);
 
     const mime = normalizeMime(req);
-    if (!mime.startsWith('audio/')) {
-      throw badRequest('unsupported_type', 'Participant uploads are limited to audio recordings (MP3, M4A, OGG, WAV, WebM).');
+    const isAudio = mime.startsWith('audio/');
+    const isImage = mime.startsWith('image/');
+    if (!isAudio && !isImage) {
+      throw badRequest('unsupported_type', 'Participant uploads are limited to audio recordings (MP3, M4A, OGG, WAV, WebM) and photos (PNG, JPEG, WebP).');
     }
     const requested = url && url.searchParams ? url.searchParams.get('filename') : '';
-    const ext = mime === 'audio/webm' ? 'webm' : mime === 'audio/ogg' ? 'ogg' : mime === 'audio/wav' ? 'wav' : mime === 'audio/mpeg' ? 'mp3' : 'm4a';
-    const filename = sanitizeFilename(requested || `aufnahme-${Date.now()}.${ext}`);
+    const ext = isImage
+      ? (mime === 'image/png' ? 'png' : mime === 'image/webp' ? 'webp' : 'jpg')
+      : (mime === 'audio/webm' ? 'webm' : mime === 'audio/ogg' ? 'ogg' : mime === 'audio/wav' ? 'wav' : mime === 'audio/mpeg' ? 'mp3' : 'm4a');
+    const filename = sanitizeFilename(requested || `${isImage ? 'foto' : 'aufnahme'}-${Date.now()}.${ext}`);
 
     const bytes = await readRaw(req, Math.min(config.maxUploadBytes, PARTICIPANT_UPLOAD_MAX_BYTES));
     if (!bytes || bytes.length === 0) throw badRequest('empty_file', 'The uploaded file is empty');
 
-    const audio = await normalizeAudioUpload(bytes, mime, filename);
+    // Audio is normalized to MP3; photos are stored as uploaded (OCR reads them).
+    const stored = isAudio ? await normalizeAudioUpload(bytes, mime, filename) : { bytes, mime, filename, converted: false };
 
     const id = uid();
     const target = assetFile(id);
     if (!target) throw badRequest('invalid_asset', 'Could not store the asset');
-    await fs.promises.writeFile(target, audio.bytes);
-    const sha256 = crypto.createHash('sha256').update(audio.bytes).digest('hex');
+    await fs.promises.writeFile(target, stored.bytes);
+    const sha256 = crypto.createHash('sha256').update(stored.bytes).digest('hex');
     run(
       'INSERT INTO assets (id, owner_id, filename, mime, size, sha256, created_at) VALUES (?,?,?,?,?,?,?)',
       id,
       student ? student.id : null,
-      audio.filename,
-      audio.mime,
-      audio.bytes.length,
+      stored.filename,
+      stored.mime,
+      stored.bytes.length,
       sha256,
       now(),
     );
-    json(res, 201, { asset: assetJson(one('SELECT * FROM assets WHERE id = ?', id), { convertedToMp3: audio.converted }) });
+    json(res, 201, { asset: assetJson(one('SELECT * FROM assets WHERE id = ?', id), { convertedToMp3: stored.converted }) });
   });
 
   // -------------------------------------------------------------------------
