@@ -12,11 +12,13 @@ export const type = 'writing';
 export const meta = {
   label: { en: 'Writing task (AI feedback)', de: 'Schreibaufgabe (KI-Feedback)' },
   scoreable: true, // graded manually by the teacher (needsManual), like long_answer
+  manualGrading: true,
   category: 'manual',
 };
 
 export const MAX_CRITERIA = 8;
 export const MAX_SOURCE_TEXT = 20000;
+export const MAX_GRADING_GUIDE = 20000;
 export const MAX_REQUIRED_WORDS = 12;
 export const MAX_REQUIRED_WORD_LEN = 40;
 export const MAX_HINTS = 3;
@@ -26,6 +28,7 @@ export function defaultConfig() {
   return {
     gradeLevel: '',
     sourceText: '',
+    gradingGuide: '',
     criteria: [{ id: 'c1', label: 'Inhalt', weight: 40, description: '' }],
     minWords: 0,
     maxWords: 3000,
@@ -85,6 +88,7 @@ function normalizeConfig(rawConfig) {
   return {
     gradeLevel: asString(src.gradeLevel).slice(0, 40),
     sourceText: asString(src.sourceText).slice(0, MAX_SOURCE_TEXT),
+    gradingGuide: asString(src.gradingGuide).slice(0, MAX_GRADING_GUIDE),
     criteria,
     minWords: Math.max(0, Math.min(100000, asFiniteNumber(src.minWords, 0))),
     maxWords: Math.max(1, Math.min(100000, asFiniteNumber(src.maxWords, 3000))),
@@ -124,6 +128,9 @@ export function validateItem(item) {
   });
   if (asString(config.sourceText).length > MAX_SOURCE_TEXT) {
     errors.push(`config.sourceText: at most ${MAX_SOURCE_TEXT} characters`);
+  }
+  if (asString(config.gradingGuide).length > MAX_GRADING_GUIDE) {
+    errors.push(`config.gradingGuide: at most ${MAX_GRADING_GUIDE} characters`);
   }
   const requiredWords = asArray(config.requiredWords);
   if (requiredWords.length > MAX_REQUIRED_WORDS) {
@@ -176,6 +183,7 @@ export function sanitizeItem(item) {
     config: {
       gradeLevel: normalized.config.gradeLevel,
       sourceText: normalized.config.sourceText,
+      // gradingGuide is teacher-only (feeds the KI prompt) - never sent to students.
       criteria: normalized.config.criteria.map((c) => ({ id: c.id, label: c.label, weight: c.weight })),
       minWords: normalized.config.minWords,
       maxWords: normalized.config.maxWords,
@@ -212,6 +220,15 @@ export function editSchema() {
       kind: 'textarea',
       label: { en: 'Source material (optional)', de: 'Quellmaterial (optional)' },
       help: { en: 'Background text the pupil should work with.', de: 'Hintergrundtext, mit dem gearbeitet werden soll.' },
+    },
+    {
+      key: 'gradingGuide',
+      kind: 'textarea',
+      label: { en: 'Grading guide / assessment scale (teacher-only)', de: 'Kriterienkatalog / Bewertungsmaßstab (nur Lehrkraft)' },
+      help: {
+        en: 'Paste your Kriterienkatalog or grading scale (e.g. the 4.0 scale) here. It is fed into the AI feedback prompt - the AI grades strictly along it. Never shown to students.',
+        de: 'Hier Kriterienkatalog bzw. Bewertungsmaßstab (z. B. 4,0-Skala) einfügen. Wird in den KI-Feedback-Prompt übernommen - die KI bewertet strikt danach. Wird Schülern nie angezeigt.',
+      },
     },
     {
       key: 'minWords',

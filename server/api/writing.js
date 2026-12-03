@@ -40,6 +40,7 @@ async function runWritingFeedback({ participantId, item, activity, text }) {
     gradeLevel: config.gradeLevel,
     criteria: config.criteria,
     sourceText: config.sourceText,
+    gradingGuide: config.gradingGuide,
     text,
     loop,
     previous,

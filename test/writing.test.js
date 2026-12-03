@@ -13,6 +13,7 @@ import {
   findUsedWords,
   MAX_REQUIRED_WORDS,
   MAX_HINTS,
+  MAX_GRADING_GUIDE,
 } from '../shared/items/writing.js';
 import { validateActivity } from '../shared/activity.js';
 import { WRITING_TEMPLATES, writingTemplate } from '../shared/writing-templates.js';
@@ -157,4 +158,37 @@ test('writing feedback prompt mentions the required word box when present', () =
   assert.ok(/MUST use/i.test(withWords.system));
   const without = buildWritingFeedbackPrompt({ locale: 'de', criteria, text: 'Mein Text …' });
   assert.ok(!without.system.includes('MUST use'), 'no word-box rule without requiredWords');
+});
+
+test('writing: gradingGuide (Kriterienkatalog / 4.0-Skala) normalizes, validates, stays teacher-side, reaches the prompt', () => {
+  const guide = '4,0 = sehr gut … 5,0 = ungenügend';
+  const item = normalizeItem({
+    id: 'w7', type: 'writing', points: 5,
+    config: {
+      criteria: [{ id: 'c1', label: 'Inhalt', weight: 100, description: '' }],
+      gradingGuide: guide + 'x'.repeat(MAX_GRADING_GUIDE),
+    },
+  });
+  assert.equal(item.config.gradingGuide.length, MAX_GRADING_GUIDE, 'capped at MAX_GRADING_GUIDE');
+  assert.deepEqual(validateItem(item), []);
+
+  const created = createItem('writing', { id: 'w7b', points: 5 });
+  assert.equal(created.config.gradingGuide, '', 'default gradingGuide is empty');
+
+  const safe = sanitizeItem(item);
+  assert.ok(!('gradingGuide' in safe.config), 'gradingGuide is stripped for students');
+  assert.ok(!JSON.stringify(safe).includes('4,0'), 'guide text never reaches the student payload');
+
+  const tooLong = {
+    id: 'w8', type: 'writing', points: 5,
+    config: { criteria: [{ id: 'c1', label: 'x', weight: 1 }], gradingGuide: 'x'.repeat(MAX_GRADING_GUIDE + 1) },
+  };
+  assert.ok(validateItem(tooLong).some((e) => e.includes('gradingGuide')), 'over-long guide fails validation');
+
+  const criteria = [{ id: 'c1', label: 'Inhalt', weight: 100, description: '' }];
+  const withGuide = buildWritingFeedbackPrompt({ locale: 'de', criteria, text: 'Mein Text …', gradingGuide: guide });
+  assert.ok(withGuide.system.includes(guide), 'grading guide is in the system prompt');
+  assert.ok(/grading guide/i.test(withGuide.system));
+  const without = buildWritingFeedbackPrompt({ locale: 'de', criteria, text: 'Mein Text …' });
+  assert.ok(!/grading guide/i.test(without.system), 'no grading-guide section when empty');
 });

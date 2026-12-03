@@ -184,7 +184,8 @@ export function buildFeedbackPrompt({ locale = 'de', activityTitle = '', results
  * @param criteria [{id, label, weight, description}]
  * @param text the student's current draft (truncated server-side)
  */
-export function buildWritingFeedbackPrompt({ locale = 'de', gradeLevel = '', criteria = [], sourceText = '', text = '', loop = 1, previous = null, requiredWords = [] } = {}) {
+export function buildWritingFeedbackPrompt({ locale = 'de', gradeLevel = '', criteria = [], sourceText = '', gradingGuide = '', text = '', loop = 1, previous = null, requiredWords = [] } = {}) {
+  const guide = String(gradingGuide || '').trim();
   const lang = localeName(locale);
   const words = (Array.isArray(requiredWords) ? requiredWords : []).map((w) => String(w).trim()).filter(Boolean);
   const system = [
@@ -205,6 +206,9 @@ export function buildWritingFeedbackPrompt({ locale = 'de', gradeLevel = '', cri
     `This is feedback loop ${loop}${previous ? ' (a previous feedback round exists — acknowledge progress if the draft improved)' : ''}.`,
     'Criteria (id, label, weight %, description):',
     JSON.stringify(criteria.map((c) => ({ id: c.id, label: c.label, weight: c.weight, description: c.description || '' })), null, 1),
+    guide
+      ? `- The teacher's grading guide / assessment scale (Kriterienkatalog, e.g. a 4.0 scale) - apply it EXACTLY when rating each criterion ("met" 0..1) and when writing comments/tips. Quote its levels where relevant:\n${guide.slice(0, 6000)}`
+      : '',
   ].filter(Boolean).join('\n');
 
   const user = [

@@ -6,6 +6,7 @@ import { h, clear, toast, confirmDialog, emptyState, modal } from '/lib/dom.js';
 import { t, getLocale, formatDateTime } from '/lib/i18n.js';
 import { icon } from '/lib/icons.js';
 import { navigate, statusBadge } from '../lib/core.js';
+import { openPublishDialog } from '../lib/dialogs.js';
 import { WRITING_TEMPLATES } from '/shared/writing-templates.js';
 
 export async function mount(root, ctx) {
@@ -79,7 +80,15 @@ export async function mount(root, ctx) {
             revision: activity.revision,
           });
           toast(t('teacher.writing_created'), 'success');
-          navigate(`/teacher/edit?id=${encodeURIComponent(activity.id)}`);
+          // "Create assignment": publish immediately so the teacher gets the code/join link;
+          // on cancel, open the editor to adjust the draft first.
+          const assignment = await openPublishDialog({
+            activityId: activity.id,
+            defaultTitle: definition.title,
+            onPublished: () => load(),
+          });
+          if (assignment) await load();
+          else navigate(`/teacher/edit?id=${encodeURIComponent(activity.id)}`);
         } catch (error) {
           toast(errorMessage(error), 'error');
           button.disabled = false;
@@ -93,6 +102,67 @@ export async function mount(root, ctx) {
     });
     const body = h('div.writing-template-grid', cards);
     modal({ title: t('teacher.writing_new_from_template'), body, actions: [] });
+  }
+
+  /** "Grade texts": open the writing monitor of the newest published writing assignment. */
+  function gradeTexts() {
+    const writingActivityIds = new Set(activities.map((activity) => activity.id));
+    const candidates = assignments.filter((assignment) => writingActivityIds.has(assignment.activityId));
+    if (!candidates.length) {
+      toast(t('teacher.writing_no_assignment_yet'), 'warning');
+      return;
+    }
+    const openOnes = candidates.filter((assignment) => assignment.status === 'open');
+    const pool = openOnes.length ? openOnes : candidates;
+    const pick = pool.slice().sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))[0];
+    navigate(`/teacher/writing-monitor?id=${encodeURIComponent(pick.id)}`);
+  }
+
+  /** Two big action boxes: create assignment / grade texts. */
+  function renderActionCards() {
+    return h(
+      'div.grid.grid-2.mb-4.writing-actions',
+      h(
+        'div.card.compact',
+        h(
+          'div.row.gap-2',
+          { style: 'align-items: flex-start' },
+          h('span.icon-tile.icon-tile-info', { html: icon('plus', { size: 22 }) }),
+          h(
+            'div',
+            h('h2.card-title', t('teacher.writing_create_assignment')),
+            h('p.small.muted.mb-0', t('teacher.writing_create_assignment_hint')),
+          ),
+        ),
+        h(
+          'button.btn.btn-primary.mt-3',
+          { type: 'button', on: { click: openTemplateDialog } },
+          h('span', { html: icon('sparkle', { size: 16 }) }),
+          ' ',
+          t('teacher.writing_create_assignment'),
+        ),
+      ),
+      h(
+        'div.card.compact',
+        h(
+          'div.row.gap-2',
+          { style: 'align-items: flex-start' },
+          h('span.icon-tile.icon-tile-success', { html: icon('clipboard', { size: 22 }) }),
+          h(
+            'div',
+            h('h2.card-title', t('teacher.writing_grade_texts')),
+            h('p.small.muted.mb-0', t('teacher.writing_grade_texts_hint')),
+          ),
+        ),
+        h(
+          'button.btn.btn-secondary.mt-3',
+          { type: 'button', on: { click: gradeTexts } },
+          h('span', { html: icon('clipboard', { size: 16 }) }),
+          ' ',
+          t('teacher.writing_grade_texts'),
+        ),
+      ),
+    );
   }
 
   function render() {
@@ -110,6 +180,7 @@ export async function mount(root, ctx) {
         ),
       ),
     );
+    wrapper.appendChild(renderActionCards());
     if (loading) {
       wrapper.appendChild(h('div.loading-block', { role: 'status' }, h('span.spinner', { 'aria-hidden': 'true' }), h('span', t('common.loading'))));
       return;
@@ -132,6 +203,25 @@ export async function mount(root, ctx) {
         ),
         statusBadge(activity.status === 'published' ? 'success' : '', activity.status === 'published' ? t('teacher.status_published') : t('teacher.status_draft')),
         h('div.row.gap-1.ml-auto',
+          h(
+            'button.btn.btn-sm.btn-secondary',
+            {
+              type: 'button',
+              title: t('teacher.publish_activity'),
+              'aria-label': t('teacher.publish_activity'),
+              on: {
+                click: async () => {
+                  await openPublishDialog({
+                    activityId: activity.id,
+                    defaultTitle: activity.title,
+                    onPublished: () => load(),
+                  });
+                  await load();
+                },
+              },
+            },
+            h('span', { html: icon('play', { size: 15 }) }),
+          ),
           h('a.btn.btn-sm.btn-secondary', { href: `/teacher/edit?id=${encodeURIComponent(activity.id)}` }, t('common.edit')),
           asgs.length
             ? h('a.btn.btn-sm.btn-secondary', { href: `/teacher/writing-monitor?id=${encodeURIComponent(asgs[0].id)}` }, t('teacher.writing_monitor'))
