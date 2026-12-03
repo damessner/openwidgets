@@ -236,13 +236,14 @@ export function buildOcrPrompt({ locale = 'de' } = {}) {
   const lang = localeName(locale);
   const system = [
     'You are a precise OCR engine for handwritten school essays. Answer with a single JSON object and NOTHING else:',
-    '{"text": string, "confidence": number, "language": string}',
+    '{"text": string, "name": string, "confidence": number, "language": string}',
     'Rules:',
     '- "text": the complete transcription, VERBATIM — do NOT correct spelling, grammar or capitalization; do NOT translate, summarize or add anything.',
     '- Keep the paragraph/line structure of the original. Mark unreadable words as [?].',
+    '- "name": the pupil\'s handwritten NAME, usually written at the very top of the sheet (first line). Return it exactly as written (first + last name), or "" if there is no name. Do NOT guess or invent a name.',
     '- "confidence": 0..1 how certain you are about the transcription overall.',
     '- "language": the detected language of the handwriting (e.g. "de", "en").',
-    `- If the image contains no readable handwriting, return {"text": "", "confidence": 0, "language": ""}. Answer language for any notes: ${lang}.`,
+    `- If the image contains no readable handwriting, return {"text": "", "name": "", "confidence": 0, "language": ""}. Answer language for any notes: ${lang}.`,
   ].join('\n');
   const user = 'Transcribe the handwritten text in this image verbatim (keep errors, mark unreadable words as [?]):';
   return { system, user };
@@ -252,9 +253,11 @@ export function buildOcrPrompt({ locale = 'de' } = {}) {
 export function sanitizeOcrResult(raw) {
   const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   const text = String(src.text || '').replace(/```/g, '').trim().slice(0, 20000);
+  const name = String(src.name || '').replace(/```/g, '').replace(/[<>\"']/g, '').trim().slice(0, 80);
   const conf = Number(src.confidence);
   return {
     text,
+    name,
     confidence: Number.isFinite(conf) ? Math.max(0, Math.min(1, conf)) : null,
     language: String(src.language || '').slice(0, 8),
   };

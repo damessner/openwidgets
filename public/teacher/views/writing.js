@@ -1,7 +1,7 @@
 // Teacher area "Texte": list of writing tasks (activities containing a
 // `writing` item), create from a built-in template, open editor, publish,
 // and jump to the monitor of a published assignment.
-import { get, post, put, del, errorMessage } from '/lib/api.js';
+import { get, post, put, del, uploadAsset, errorMessage } from '/lib/api.js';
 import { h, clear, toast, confirmDialog, emptyState, modal } from '/lib/dom.js';
 import { t, getLocale, formatDateTime } from '/lib/i18n.js';
 import { icon } from '/lib/icons.js';
@@ -104,18 +104,122 @@ export async function mount(root, ctx) {
     modal({ title: t('teacher.writing_new_from_template'), body, actions: [] });
   }
 
-  /** "Grade texts": open the writing monitor of the newest published writing assignment. */
-  function gradeTexts() {
+  /** Open the writing monitor of the newest published writing assignment. */
+  function openLatestMonitor() {
     const writingActivityIds = new Set(activities.map((activity) => activity.id));
     const candidates = assignments.filter((assignment) => writingActivityIds.has(assignment.activityId));
-    if (!candidates.length) {
-      toast(t('teacher.writing_no_assignment_yet'), 'warning');
-      return;
-    }
+    if (!candidates.length) return false;
     const openOnes = candidates.filter((assignment) => assignment.status === 'open');
     const pool = openOnes.length ? openOnes : candidates;
     const pick = pool.slice().sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))[0];
     navigate(`/teacher/writing-monitor?id=${encodeURIComponent(pick.id)}`);
+    return true;
+  }
+
+  /**
+   * "Grade texts" dialog: name the assignment, paste the 4.0 grading rubric,
+   * upload photos of the handwritten texts. The server creates + publishes the
+   * assignment, OCRs each photo (verbatim text + handwritten name), assigns the
+   * transcript to the matching pupil and runs the KI feedback with the rubric.
+   */
+  function openGradeDialog() {
+    const locale = getLocale() === 'en' ? 'en' : 'de';
+    const today = new Date().toLocaleDateString(locale === 'en' ? 'en-GB' : 'de-DE');
+    const titleInput = h('input.input', {
+      type: 'text',
+      value: `${t('teacher.writing_grade_default_title')} ${today}`,
+      maxlength: 200,
+    });
+    const guideArea = h('textarea.textarea', {
+      rows: 7,
+      spellcheck: 'true',
+      placeholder: t('teacher.writing_grade_rubric_placeholder'),
+    });
+    const fillBtn = h('button.btn.btn-sm.btn-secondary', { type: 'button' }, t('teacher.writing_grade_rubric_fill'));
+    fillBtn.addEventListener('click', () => {
+      guideArea.value = t('teacher.writing_grade_scale_template');
+      guideArea.focus();
+    });
+    const fileInput = h('input.input', { type: 'file', accept: 'image/*', multiple: true });
+    const status = h('p.help', { text: t('teacher.writing_grade_name_hint') });
+    const errorBox = h('p.error-text', { hidden: true });
+    const cancelBtn = h('button.btn.btn-secondary', { type: 'button' }, t('common.cancel'));
+    const submitBtn = h('button.btn.btn-primary', { type: 'submit' }, t('teacher.writing_grade_submit'));
+    const form = h(
+      'form',
+      h('div.field', h('label.label', t('teacher.writing_grade_title_label')), titleInput),
+      h(
+        'div.field',
+        h('label.label', t('teacher.writing_grade_rubric_label')),
+        guideArea,
+        h('div.row.gap-2.mt-1', fillBtn),
+        h('p.help', t('teacher.writing_grade_rubric_hint')),
+      ),
+      h('div.field', h('label.label', t('teacher.writing_grade_files_label')), fileInput, h('p.help', t('teacher.writing_grade_name_hint'))),
+      status,
+      errorBox,
+      h('div.row.end.gap-2.mt-2', cancelBtn, submitBtn),
+    );
+    const dialog = modal({ title: t('teacher.writing_grade_dialog_title'), body: form, actions: [] });
+    cancelBtn.addEventListener('click', () => dialog.close());
+
+    // secondary action: jump to the latest published writing monitor instead
+    const writingActivityIds = new Set(activities.map((activity) => activity.id));
+    if (assignments.some((assignment) => writingActivityIds.has(assignment.activityId))) {
+      const latestBtn = h('button.btn.btn-sm.btn-ghost', { type: 'button' }, t('teacher.writing_grade_open_latest'));
+      latestBtn.addEventListener('click', () => {
+        dialog.close();
+        openLatestMonitor();
+      });
+      form.insertBefore(latestBtn, form.firstChild);
+    }
+
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const files = Array.from(fileInput.files || []);
+      if (!files.length) {
+        errorBox.textContent = t('teacher.writing_grade_no_files');
+        errorBox.hidden = false;
+        return;
+      }
+      submitBtn.disabled = true;
+      cancelBtn.disabled = true;
+      errorBox.hidden = true;
+      try {
+        status.textContent = t('teacher.writing_grade_uploading', { n: files.length });
+        const assetIds = [];
+        for (const file of files) {
+          const up = await uploadAsset(file);
+          if (up && up.asset && up.asset.id) assetIds.push(up.asset.id);
+        }
+        if (!assetIds.length) throw new Error('upload_failed');
+        status.textContent = t('teacher.writing_grade_running', { n: assetIds.length });
+        const data = await post('/api/writing/grade-upload', {
+          title: titleInput.value.trim() || undefined,
+          gradingGuide: guideArea.value,
+          assetIds,
+          locale,
+        });
+        dialog.close();
+        toast(
+          t('teacher.writing_grade_done', { matched: data.matched, total: assetIds.length, unmatched: data.unmatched }),
+          data.unmatched ? 'warning' : 'success',
+        );
+        await load();
+        if (data.assignmentId) navigate(`/teacher/writing-monitor?id=${encodeURIComponent(data.assignmentId)}`);
+      } catch (error) {
+        submitBtn.disabled = false;
+        cancelBtn.disabled = false;
+        errorBox.textContent = errorMessage(error);
+        errorBox.hidden = false;
+        status.textContent = t('teacher.writing_grade_name_hint');
+      }
+    });
+  }
+
+  /** "Grade texts" box opens the upload dialog (works without an existing assignment). */
+  function gradeTexts() {
+    openGradeDialog();
   }
 
   /** Two big action boxes: create assignment / grade texts. */

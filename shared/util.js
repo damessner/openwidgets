@@ -119,6 +119,45 @@ export function seededShuffle(array, seed) {
   return out;
 }
 
+/**
+ * Normalize a person name for fuzzy matching (OCR'd handwritten names vs.
+ * roster): lowercase, strip diacritics, keep letters/spaces/hyphen/apostrophe,
+ * collapse whitespace. Works in browser + node.
+ */
+export function normalizePersonName(value) {
+  return String(value || '')
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-zà-ÿß'’\- ]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 80);
+}
+
+/**
+ * Best-match a (possibly OCR-mangled) name against candidates [{ id, name }].
+ * Exact normalized match wins; otherwise a containment match (min 3 chars on
+ * the shorter side). Returns { id, name, how: 'exact'|'partial' } or null.
+ */
+export function bestNameMatch(rawName, candidates) {
+  const needle = normalizePersonName(rawName);
+  if (!needle) return null;
+  const list = Array.isArray(candidates) ? candidates : [];
+  let partial = null;
+  for (const candidate of list) {
+    const hay = normalizePersonName(candidate && candidate.name);
+    if (!hay) continue;
+    if (hay === needle) return { id: candidate.id, name: candidate.name, how: 'exact' };
+    const shorter = Math.min(hay.length, needle.length);
+    if (shorter >= 3 && (hay.includes(needle) || needle.includes(hay))) {
+      if (!partial || hay.length < partial.hayLen) partial = { id: candidate.id, name: candidate.name, how: 'partial', hayLen: hay.length };
+    }
+  }
+  return partial ? { id: partial.id, name: partial.name, how: 'partial' } : null;
+}
+
 const ID_ALPHABET = '0123456789abcdefghijklmnopqrstuvwxyz';
 
 /** Short opaque id, e.g. shortId('it') -> "it_k3j9x2". Works in browser+node. */

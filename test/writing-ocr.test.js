@@ -18,29 +18,65 @@ process.env.DATA_DIR = dataDir; // prompts/core read the DB lazily; set before i
 
 const { chatJson } = await import('../server/llm/core.js');
 const { sanitizeOcrResult, sanitizeWritingFeedback, buildOcrPrompt, buildWritingFeedbackPrompt } = await import('../server/llm/prompts.js');
+const { normalizePersonName, bestNameMatch } = await import('../shared/util.js');
 
 // ---------------------------------------------------------------------------
 // Unit: prompt builders + sanitizers
 // ---------------------------------------------------------------------------
 
-test('unit: buildOcrPrompt asks for verbatim JSON transcription', () => {
+test('unit: buildOcrPrompt asks for verbatim JSON transcription + handwritten name', () => {
   const { system, user } = buildOcrPrompt({ locale: 'de' });
   assert.match(system, /OCR engine/);
   assert.match(system, /VERBATIM/);
   assert.match(system, /\[\?\]/);
+  assert.match(system, /"name"/);
+  assert.match(system, /NAME/i);
   assert.match(user, /image/i);
 });
 
-test('unit: sanitizeOcrResult bounds text and keeps confidence', () => {
-  const out = sanitizeOcrResult({ text: 'Hallo Welt', confidence: 5, language: 'de' });
+test('unit: sanitizeOcrResult bounds text and keeps confidence + name', () => {
+  const out = sanitizeOcrResult({ text: 'Hallo Welt', name: '  Anna Müller ', confidence: 5, language: 'de' });
   assert.equal(out.text, 'Hallo Welt');
+  assert.equal(out.name, 'Anna Müller');
   assert.equal(out.confidence, 1);
   assert.equal(out.language, 'de');
   const empty = sanitizeOcrResult({ text: '```{}```' });
   assert.equal(empty.text, '{}');
+  assert.equal(empty.name, '');
   assert.equal(empty.confidence, null);
-  const long = sanitizeOcrResult({ text: 'x'.repeat(50000) });
+  const long = sanitizeOcrResult({ text: 'x'.repeat(50000), name: 'n'.repeat(200) });
   assert.equal(long.text.length, 20000);
+  assert.equal(long.name.length, 80);
+  const dirty = sanitizeOcrResult({ text: 't', name: 'A<b>"\'B' });
+  assert.equal(dirty.name, 'AbB');
+});
+
+test('unit: normalizePersonName + bestNameMatch (OCR name -> roster)', () => {
+  assert.equal(normalizePersonName('  Müller-Schmidt  '), 'muller-schmidt');
+  assert.equal(normalizePersonName('JOSÉ  García'), 'jose garcia');
+  assert.equal(normalizePersonName(''), '');
+  const roster = [
+    { id: 'a', name: 'Anna Weber' },
+    { id: 'b', name: 'Müller-Schmidt, Lukas' },
+    { id: 'c', name: 'Jana Kurz' },
+  ];
+  // exact (case/diacritics-insensitive)
+  assert.deepEqual(bestNameMatch('anna weber', roster), { id: 'a', name: 'Anna Weber', how: 'exact' });
+  // OCR reordered "Müller-Schmidt, Lukas" -> "Muller-Schmidt Lukas": exact after normalization
+  const m = bestNameMatch('Muller-Schmidt Lukas', roster);
+  assert.equal(m.id, 'b');
+  assert.equal(m.how, 'exact');
+  // OCR dropped the last name: partial containment match
+  const p = bestNameMatch('Müller-Schmidt', roster);
+  assert.equal(p.id, 'b');
+  assert.equal(p.how, 'partial');
+  // short first name only -> partial
+  assert.equal(bestNameMatch('Jana', roster).id, 'c');
+  // no name / no match
+  assert.equal(bestNameMatch('', roster), null);
+  assert.equal(bestNameMatch('Xyz Qqq', roster), null);
+  // too-short partial must not match
+  assert.equal(bestNameMatch('An', roster), null);
 });
 
 test('unit: sanitizeWritingFeedback keeps errorTags (valid codes only) + nextStep', () => {
