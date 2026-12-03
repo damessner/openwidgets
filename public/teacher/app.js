@@ -22,6 +22,7 @@ import * as vocabView from './views/vocab.js';
 import * as vocabEditView from './views/vocab-edit.js';
 import * as writingView from './views/writing.js';
 import * as writingMonitorView from './views/writing-monitor.js';
+import * as writingGradeView from './views/writing-grade.js';
 import { mountChat } from './chat.js';
 
 const ROUTES = [
@@ -37,6 +38,7 @@ const ROUTES = [
   { name: 'vocab-edit', pattern: /^\/teacher\/vocab-edit\/?$/, view: vocabEditView },
   { name: 'writing', pattern: /^\/teacher\/writing\/?$/, view: writingView },
   { name: 'writing-monitor', pattern: /^\/teacher\/writing-monitor\/?$/, view: writingMonitorView },
+  { name: 'writing-grade', pattern: /^\/teacher\/writing-grade\/?$/, view: writingGradeView },
   { name: 'admin', pattern: /^\/teacher\/admin\/?$/, view: adminView, adminOnly: true },
   { name: 'print', pattern: /^\/teacher\/print\/?$/, view: printView, chrome: false },
 ];
