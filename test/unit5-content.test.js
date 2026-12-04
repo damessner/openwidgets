@@ -53,6 +53,38 @@ test('every worksheet starts with flashcards of its batch', () => {
   });
 });
 
+test('page 2 of every worksheet is ONLY a translation task (translate or spell)', () => {
+  const { worksheets } = buildUnit5Worksheets();
+  worksheets.forEach((worksheet) => {
+    const secondPage = worksheet.pages[1];
+    assert.equal(secondPage.itemIds.length, 1, `pg2 of "${worksheet.title}" must contain exactly one item`);
+    const item = worksheet.items.find((i) => i.id === secondPage.itemIds[0]);
+    assert.equal(item.type, 'vocabulary');
+    assert.ok(item.config.mode === 'translate' || item.config.mode === 'spell', `pg2 mode is ${item.config.mode}`);
+    assert.equal(item.config.sample, 0, 'pg2 covers the whole batch, not a sample');
+  });
+});
+
+test('every worksheet has an emoji-matching task and a diverse mix of types', () => {
+  const { worksheets } = buildUnit5Worksheets();
+  const emojiRe = /\p{Extended_Pictographic}/u;
+  for (const worksheet of worksheets) {
+    const types = new Set(worksheet.items.map((item) => item.type));
+    for (const required of ['vocabulary', 'match', 'fill_blanks', 'hangman']) {
+      assert.ok(types.has(required), `"${worksheet.title}" misses type ${required}`);
+    }
+    const emojiItems = worksheet.items.filter(
+      (item) => item.type === 'match' && item.config.pairs.some((p) => emojiRe.test(p.left.text || '')),
+    );
+    assert.equal(emojiItems.length, 1, `"${worksheet.title}" must have exactly one emoji-match item`);
+    assert.ok(emojiItems[0].config.pairs.length >= 8, 'emoji match has at least 8 pairs');
+    for (const pair of emojiItems[0].config.pairs) {
+      assert.ok(emojiRe.test(pair.left.text), `left side "${pair.left.text}" must be an emoji`);
+      assert.ok(!emojiRe.test(pair.right.text), `right side "${pair.right.text}" must be the word`);
+    }
+  }
+});
+
 test('every worksheet ends with a random, case-sensitive vocabulary check', () => {
   const { worksheets } = buildUnit5Worksheets();
   const expectedSamples = [10, 10, 15];

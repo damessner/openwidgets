@@ -3,9 +3,10 @@
 // James the singer, Ellie on keyboards, Dan & Steve on guitars, Bacon on drums).
 //
 // Structure per worksheet (pages are unlocked sequentially):
-//   pg1  flashcards of the chapter's vocabulary batch
-//   pg2+ story text + tasks that force USING the words (match / drag&drop /
-//        fill-in / MC / hangman) and SPELLING them correctly (caseSensitive)
+//   pg1  flashcards of the chapter's vocabulary batch (swipe deck, 5-min timer)
+//   pg2  ONLY a translation task (translate / spell) for the whole batch
+//   pg3+ story text + a diverse mix: emoji matching, match pairs, drag&drop
+//        fill-ins, typed fill-ins (case-sensitive), MC, hangman
 //   last page: vocabulary check-up — a RANDOM per-pupil subset (config.sample)
 //        of words that must be translated correctly (seeded by
 //        assignment:participant:item, so every pupil gets a different draw)
@@ -112,7 +113,7 @@ function textBlock(id, stem, text) {
 function vocab(id, entries, { mode = 'translate', direction = 'both', sample = 0, caseSensitive = false, points = 3, stem } = {}) {
   const item = createItem('vocabulary', { id, points });
   item.stem = stem || (mode === 'flashcards'
-    ? 'Lerne die Wörter — klicke die Karten um.'
+    ? 'Lerne die Wörter — erst Deutsch, dann antippen für Englisch, dann wischen (← gewusst / → noch nicht).'
     : mode === 'spell'
       ? 'Rechtschreibung — tippe das englische Wort zur deutschen Bedeutung (Groß-/Kleinschreibung zählt!).'
       : 'Übersetze — ein Wort nach dem anderen.');
@@ -122,6 +123,7 @@ function vocab(id, entries, { mode = 'translate', direction = 'both', sample = 0
     shuffle: true,
     caseSensitive,
     sample,
+    timerMinutes: mode === 'flashcards' ? 5 : undefined,
     entries: entries.map((entry, index) => ({
       id: `e${index + 1}`,
       term: String(entry.term),
@@ -147,6 +149,11 @@ function matchPairs(id, stem, pairs, points = 4) {
     shuffle: true,
   };
   return item;
+}
+
+// Emoji ↔ word matching (uses the generic match item with text pairs)
+function emojiMatch(id, stem, pairs, points = 4) {
+  return matchPairs(id, stem, pairs, points);
 }
 
 function fb(id, stem, text, blanks, { mode = 'input', wordBank = [], caseSensitive = false, points = 6 } = {}) {
@@ -194,6 +201,7 @@ export function buildUnit5Worksheets() {
   {
     const items = [
       vocab('u5w1-flash', BATCH_A, { mode: 'flashcards', points: 3 }),
+      vocab('u5w1-translate', BATCH_A, { mode: 'translate', direction: 'both', points: 8, stem: 'Übersetze ALLE 15 Wörter (Deutsch ↔ Englisch).' }),
       textBlock(
         'u5w1-story',
         'Kapitel 1 — Project 11 startet',
@@ -202,7 +210,16 @@ export function buildUnit5Worksheets() {
         + 'His brother Steve plays the guitar too. And our DRUMMER is Bacon. The DRUMS are really LOUD! '
         + 'We are five MUSICIANS and the band makes a lot of NOISE. Our first GIG is on Saturday!',
       ),
-      vocab('u5w1-translate', BATCH_A, { mode: 'translate', direction: 'both', points: 5 }),
+      emojiMatch('u5w1-emoji', 'Emoji-Matching: Ordne jedes Emoji dem englischen Wort zu:', [
+        ['🎸', 'guitar'],
+        ['🥁', 'drums'],
+        ['🎹', 'keyboard'],
+        ['🎷', 'saxophone'],
+        ['🎤', 'singer'],
+        ['🔊', 'loud'],
+        ['🎉', 'gig'],
+        ['🎶', 'band'],
+      ], 8),
       matchPairs('u5w1-match', 'Ordne zu: Wer spielt was?', [
         ['drummer', 'drums'],
         ['singer', 'voice'],
@@ -237,15 +254,15 @@ export function buildUnit5Worksheets() {
     ];
     worksheets.push(def(
       'Unit 5 · Kap. 1 — Project 11 startet',
-      'Kapitel 1 der Geschichte: Unsere Klassenband Project 11 stellt sich vor. Erst Flashcards, dann die Wörter in der Geschichte verwenden — und richtig schreiben!',
+      'Kapitel 1 der Geschichte: Unsere Klassenband Project 11 stellt sich vor. Erst Flashcards, dann Übersetzen, dann Emoji-Matching & mehr — und richtig schreiben!',
       items,
       [
-        page('pg1', '1 · Flashcards (Wörter lernen)', ['u5w1-flash']),
-        page('pg2', '2 · Die Band stellt sich vor', ['u5w1-story', 'u5w1-translate']),
-        page('pg3', '3 · Wer spielt was? (Zuordnen)', ['u5w1-match']),
-        page('pg4', '4 · Lückentext (Drag & Drop)', ['u5w1-drag']),
-        page('pg5', '5 · Lücken tippen (Rechtschreibung!)', ['u5w1-fill']),
-        page('pg6', '6 · Hangman', ['u5w1-hm1', 'u5w1-hm2']),
+        page('pg1', '1 · Flashcards (Wörter lernen, 5 Min.)', ['u5w1-flash']),
+        page('pg2', '2 · Übersetzen (alle 15 Wörter)', ['u5w1-translate']),
+        page('pg3', '3 · Die Band stellt sich vor + Emoji-Matching', ['u5w1-story', 'u5w1-emoji']),
+        page('pg4', '4 · Wer spielt was? (Zuordnen)', ['u5w1-match']),
+        page('pg5', '5 · Lückentext (Drag & Drop)', ['u5w1-drag']),
+        page('pg6', '6 · Lücken tippen (Rechtschreibung!) + Hangman', ['u5w1-fill', 'u5w1-hm1', 'u5w1-hm2']),
         page('pg7', '7 · Vokabel-Check (zufällige 10)', ['u5w1-check']),
       ],
     ));
@@ -255,6 +272,7 @@ export function buildUnit5Worksheets() {
   {
     const items = [
       vocab('u5w2-flash', BATCH_B, { mode: 'flashcards', points: 3 }),
+      vocab('u5w2-spell', BATCH_B, { mode: 'spell', caseSensitive: true, points: 8, stem: 'Nur Rechtschreibung: tippe das englische Wort zur deutschen Bedeutung (Groß-/Kleinschreibung zählt!).' }),
       textBlock(
         'u5w2-story',
         'Kapitel 2 — Was können wir?',
@@ -263,7 +281,17 @@ export function buildUnit5Worksheets() {
         + 'Steve can RIDE A HORSE. Bacon can WIGGLE HIS EARS! Can you WALK ON YOUR HANDS? No, I can\'t! '
         + 'Ask your partner: "Can you …?" — "Yes, I can." / "No, I can\'t."',
       ),
-      vocab('u5w2-spell', BATCH_B, { mode: 'spell', caseSensitive: true, points: 6, stem: 'Rechtschreibung — tippe das englische Wort (Groß-/Kleinschreibung zählt!):' }),
+      emojiMatch('u5w2-emoji', 'Emoji-Matching: Ordne jedes Emoji dem englischen Wort zu:', [
+        ['🤹', 'juggle'],
+        ['🧗', 'climb'],
+        ['💃', 'dance'],
+        ['🏊', 'swim'],
+        ['🍳', 'cook'],
+        ['🐎', 'ride a horse'],
+        ['🙃', 'stand on your head'],
+        ['✅', 'can'],
+        ['❌', "can't"],
+      ], 9),
       matchPairs('u5w2-match', 'Ordne zu: Fähigkeit ↔ Satz', [
         ['juggle', 'He can juggle three balls.'],
         ['climb a tree', 'She can climb a tree.'],
@@ -306,16 +334,17 @@ export function buildUnit5Worksheets() {
     ];
     worksheets.push(def(
       'Unit 5 · Kap. 2 — Was können wir? (can/can\'t)',
-      'Kapitel 2 der Geschichte: Vor dem Auftritt zeigt jedes Bandmitglied, was es kann und was nicht. Erst Flashcards, dann can/can\'t in Sätzen — und richtig schreiben!',
+      'Kapitel 2 der Geschichte: Vor dem Auftritt zeigt jedes Bandmitglied, was es kann und was nicht. Erst Flashcards, dann Rechtschreibung, dann Emoji-Matching & mehr.',
       items,
       [
-        page('pg1', '1 · Flashcards (Wörter lernen)', ['u5w2-flash']),
-        page('pg2', '2 · Die Geschichte + Rechtschreibung', ['u5w2-story', 'u5w2-spell']),
-        page('pg3', '3 · Fähigkeit ↔ Satz (Zuordnen)', ['u5w2-match']),
-        page('pg4', '4 · Dialog-Lücken (Drag & Drop)', ['u5w2-drag']),
-        page('pg5', '5 · can/can\'t — welcher Satz stimmt?', ['u5w2-mc1', 'u5w2-mc2', 'u5w2-mc3']),
-        page('pg6', '6 · Hangman', ['u5w2-hm1', 'u5w2-hm2']),
-        page('pg7', '7 · Vokabel-Check (zufällige 10)', ['u5w2-check']),
+        page('pg1', '1 · Flashcards (Wörter lernen, 5 Min.)', ['u5w2-flash']),
+        page('pg2', '2 · Nur Rechtschreibung (alle 17 Wörter)', ['u5w2-spell']),
+        page('pg3', '3 · Die Geschichte + Emoji-Matching', ['u5w2-story', 'u5w2-emoji']),
+        page('pg4', '4 · Fähigkeit ↔ Satz (Zuordnen)', ['u5w2-match']),
+        page('pg5', '5 · Dialog-Lücken (Drag & Drop)', ['u5w2-drag']),
+        page('pg6', '6 · can/can\'t — welcher Satz stimmt?', ['u5w2-mc1', 'u5w2-mc2', 'u5w2-mc3']),
+        page('pg7', '7 · Hangman', ['u5w2-hm1', 'u5w2-hm2']),
+        page('pg8', '8 · Vokabel-Check (zufällige 10)', ['u5w2-check']),
       ],
     ));
   }
@@ -324,6 +353,7 @@ export function buildUnit5Worksheets() {
   {
     const items = [
       vocab('u5w3-flash', BATCH_C, { mode: 'flashcards', points: 3 }),
+      vocab('u5w3-translate', BATCH_C, { mode: 'translate', direction: 'both', points: 8, stem: 'Übersetze ALLE 17 Wörter (Deutsch ↔ Englisch).' }),
       textBlock(
         'u5w3-story',
         'Kapitel 3 — Der große Auftritt',
@@ -331,7 +361,18 @@ export function buildUnit5Worksheets() {
         + 'My BROTHER and SISTER are upstairs, my little DOG is a PET and our BEST FRIEND is here too. '
         + 'Don\'t forget your PENCIL CASE! After the test we play music — the whole family is at the gig!',
       ),
-      vocab('u5w3-translate', BATCH_C, { mode: 'translate', direction: 'both', points: 5 }),
+      emojiMatch('u5w3-emoji', 'Emoji-Matching: Ordne jedes Emoji dem englischen Wort zu:', [
+        ['🚗', 'garage'],
+        ['🛁', 'bathroom'],
+        ['🍽️', 'kitchen'],
+        ['🌳', 'garden'],
+        ['⬆️', 'upstairs'],
+        ['⬇️', 'downstairs'],
+        ['👨‍👩‍👧', 'parents'],
+        ['🐶', 'dog'],
+        ['✏️', 'pencil case'],
+        ['📝', 'test'],
+      ], 10),
       matchPairs('u5w3-match', 'Ordne zu: Ort ↔ Beschreibung', [
         ['garage', 'the band rehearses here'],
         ['kitchen', 'Mum cooks here'],
@@ -371,16 +412,17 @@ export function buildUnit5Worksheets() {
     ];
     worksheets.push(def(
       'Unit 5 · Kap. 3 — Der große Auftritt (gig)',
-      'Kapitel 3 der Geschichte: Der Auftritt in der Garage — Familie und Zuhause. Erst Flashcards, dann die Wörter in der Geschichte verwenden, zum Schluss der Unit-Check über alle Kapitel.',
+      'Kapitel 3 der Geschichte: Der Auftritt in der Garage — Familie und Zuhause. Erst Flashcards, dann Übersetzen, dann Emoji-Matching & mehr, zum Schluss der Unit-Check über alle Kapitel.',
       items,
       [
-        page('pg1', '1 · Flashcards (Wörter lernen)', ['u5w3-flash']),
-        page('pg2', '2 · Die Geschichte + Übersetzen', ['u5w3-story', 'u5w3-translate']),
-        page('pg3', '3 · Ort ↔ Beschreibung (Zuordnen)', ['u5w3-match']),
-        page('pg4', '4 · Lückentext (Drag & Drop)', ['u5w3-drag']),
-        page('pg5', '5 · Lücken tippen (Rechtschreibung!)', ['u5w3-fill']),
-        page('pg6', '6 · Quiz + Hangman', ['u5w3-mc1', 'u5w3-hm1', 'u5w3-hm2']),
-        page('pg7', '7 · Unit-Check (zufällige 15 aus allen Kapiteln)', ['u5w3-check']),
+        page('pg1', '1 · Flashcards (Wörter lernen, 5 Min.)', ['u5w3-flash']),
+        page('pg2', '2 · Übersetzen (alle 17 Wörter)', ['u5w3-translate']),
+        page('pg3', '3 · Die Geschichte + Emoji-Matching', ['u5w3-story', 'u5w3-emoji']),
+        page('pg4', '4 · Ort ↔ Beschreibung (Zuordnen)', ['u5w3-match']),
+        page('pg5', '5 · Lückentext (Drag & Drop)', ['u5w3-drag']),
+        page('pg6', '6 · Lücken tippen (Rechtschreibung!)', ['u5w3-fill']),
+        page('pg7', '7 · Quiz + Hangman', ['u5w3-mc1', 'u5w3-hm1', 'u5w3-hm2']),
+        page('pg8', '8 · Unit-Check (zufällige 15 aus allen Kapiteln)', ['u5w3-check']),
       ],
     ));
   }

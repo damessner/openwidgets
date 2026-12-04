@@ -20,6 +20,7 @@ const PASSWORD = process.env.OW_ADMIN_PASSWORD || '';
 const CLASS_NAME = process.env.OW_CLASS_NAME || '1G — Englisch (MORE 1)';
 const COURSE_TITLE = process.env.OW_COURSE_TITLE || 'Unit 5 — This is our band (Project 11)';
 const DRY_RUN = process.argv.includes('--dry-run');
+const UPDATE = process.argv.includes('--update');
 
 if (!DRY_RUN && (!EMAIL || !PASSWORD)) {
   console.error('Set OW_ADMIN_EMAIL and OW_ADMIN_PASSWORD (or use --dry-run to only validate content).');
@@ -91,10 +92,25 @@ async function main() {
 
   const newEntries = [];
   for (const definition of worksheets) {
-    // skip if this exact worksheet title is already assigned in the class
+    // already assigned in the class?
     const already = (detail.class.items || []).find((item) => item.title === definition.title);
+    if (already && UPDATE) {
+      // update the existing activity definition in place (same assignment/code)
+      const assignment = (await api('GET', `/api/assignments/${already.assignmentId}`)).assignment;
+      const activity = (await api('GET', `/api/activities/${assignment.activityId}`)).activity;
+      await api('PUT', `/api/activities/${activity.id}`, {
+        title: definition.title,
+        description: definition.description || '',
+        template: definition.template,
+        locale: definition.locale || 'de',
+        definition,
+        revision: activity.revision,
+      });
+      console.log(`  ~ ${definition.title} updated in place (code ${already.code || assignment.code}, ${definition.items.length} items, ${definition.pages.length} pages)`);
+      continue;
+    }
     if (already) {
-      console.log(`  = ${definition.title} already in class (${already.code || already.assignmentId}) — skipped`);
+      console.log(`  = ${definition.title} already in class (${already.code || already.assignmentId}) — skipped (use --update to refresh)`);
       continue;
     }
     const act = await api('POST', '/api/activities', {
