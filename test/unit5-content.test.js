@@ -135,3 +135,41 @@ test('sanitize keeps the sample setting', () => {
   assert.equal(sanitized.config.sample, 15);
   assert.equal(sanitizeItem(vocabItem(0)).config.sample, 0);
 });
+
+// --- flashcard deck timer -----------------------------------------------------
+
+function flashItem(timerMinutes) {
+  const item = createItem('vocabulary', { id: 'v1', points: 3 });
+  item.config = {
+    mode: 'flashcards',
+    direction: 'both',
+    shuffle: true,
+    caseSensitive: false,
+    sample: 0,
+    timerMinutes,
+    entries: [{ id: 'e1', term: 'house', translation: 'Haus', alternatives: [], example: '', imageAssetId: '', audioAssetId: '' }],
+  };
+  return item;
+}
+
+test('normalizeItem defaults the flashcard timer to 5 minutes and clamps 1..60', () => {
+  assert.equal(normalizeItem(flashItem(undefined)).config.timerMinutes, 5);
+  assert.equal(normalizeItem(flashItem(0)).config.timerMinutes, 1);
+  assert.equal(normalizeItem(flashItem(999)).config.timerMinutes, 60);
+  assert.equal(normalizeItem(flashItem(7)).config.timerMinutes, 7);
+});
+
+test('validateItem accepts timerMinutes 1..60 and rejects the rest', () => {
+  assert.equal(validateItem(flashItem(5)).length, 0);
+  assert.equal(validateItem(flashItem(1)).length, 0);
+  assert.equal(validateItem(flashItem(60)).length, 0);
+  assert.ok(validateItem(flashItem(0)).some((e) => e.includes('config.timerMinutes')));
+  assert.ok(validateItem(flashItem(61)).some((e) => e.includes('config.timerMinutes')));
+  assert.ok(validateItem(flashItem(2.5)).some((e) => e.includes('config.timerMinutes')));
+  assert.ok(validateItem(flashItem('5')).some((e) => e.includes('config.timerMinutes')));
+});
+
+test('sanitize keeps the flashcard timer for the student payload', () => {
+  assert.equal(sanitizeItem(flashItem(5)).config.timerMinutes, 5);
+  assert.equal(sanitizeItem(flashItem(12)).config.timerMinutes, 12);
+});

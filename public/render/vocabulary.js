@@ -47,6 +47,11 @@ registerMessages({
     'item.vocab.streak': 'Serie {n}',
     'item.vocab.trainer_done': 'Geschafft: {correct} von {total} richtig · beste Serie {best}',
     'item.vocab.reveal_ph': 'Antwort eingeben …',
+    'item.vocab.tap_flip': 'Antippen zum Umdrehen',
+    'item.vocab.swipe_hint': 'Dann wischen: ← gewusst · → noch nicht gewusst',
+    'item.vocab.hint_known': '← gewusst',
+    'item.vocab.hint_unknown': 'noch nicht →',
+    'item.vocab.time_up': 'Zeit um!',
   },
   en: {
     'item.vocab.legend': 'Vocabulary',
@@ -70,6 +75,11 @@ registerMessages({
     'item.vocab.streak': 'Streak {n}',
     'item.vocab.trainer_done': 'Done: {correct} of {total} correct · best streak {best}',
     'item.vocab.reveal_ph': 'Type your answer …',
+    'item.vocab.tap_flip': 'Tap to flip',
+    'item.vocab.swipe_hint': 'Then swipe: ← known · → not yet',
+    'item.vocab.hint_known': '← known',
+    'item.vocab.hint_unknown': 'not yet →',
+    'item.vocab.time_up': 'Time is up!',
   },
 });
 
@@ -140,18 +150,37 @@ export function mount(container, rawCtx) {
     const repeated = new Set();
     let cursor = 0;
     let flipped = false;
+    let timedOut = false;
+
+    // Deck timer on top (config.timerMinutes, default 5): the pupil has that
+    // long to get through as many cards as possible.
+    const timerMinutes = Math.max(1, Math.min(60, Math.round(Number(config.timerMinutes) || 5)));
+    const timerMs = timerMinutes * 60000;
+    let deadline = null;
+    let timerId = null;
 
     const stage = h('div.item-vocab-flashcards');
+    const headerRow = h('div.item-vocab-flash-header');
+    const timerChip = h('span.item-vocab-timer', { role: 'timer' });
     const progress = h('p.item-vocab-progress.small.muted');
-    const card = h('div.item-vocab-card', { role: 'group' });
+    const timerBar = h('div.item-vocab-timer-track');
+    const timerBarFill = h('i');
+    timerBar.appendChild(timerBarFill);
+    headerRow.append(timerChip, progress);
+    const cardWrap = h('div.item-vocab-card-wrap');
+    const hintKnown = h('span.item-vocab-swipe-hint.left', { 'aria-hidden': 'true' }, t('item.vocab.hint_known'));
+    const hintUnknown = h('span.item-vocab-swipe-hint.right', { 'aria-hidden': 'true' }, t('item.vocab.hint_unknown'));
+    const card = h('div.item-vocab-card', { role: 'button', tabindex: '0', 'aria-label': t('item.vocab.tap_flip') });
     const cardSide = h('div.item-vocab-card-side');
     const cardMedia = h('div.item-vocab-card-media');
+    const tapHint = h('p.item-vocab-tap-hint.small.muted', { text: t('item.vocab.tap_flip') + ' · ' + t('item.vocab.swipe_hint') });
     const flipBtn = h('button.btn.btn-secondary', { type: 'button' }, t('item.vocab.flip'));
-    const knownBtn = h('button.btn.btn-success', { type: 'button' }, t('item.vocab.known'));
-    const unknownBtn = h('button.btn.btn-danger', { type: 'button' }, t('item.vocab.unknown'));
+    const knownBtn = h('button.btn.btn-success', { type: 'button' }, '✓ ' + t('item.vocab.known'));
+    const unknownBtn = h('button.btn.btn-danger', { type: 'button' }, '✗ ' + t('item.vocab.unknown'));
     const ratingRow = h('div.row.gap-2.mt-2', { hidden: true }, knownBtn, unknownBtn);
     const doneBox = h('div.item-vocab-done', { hidden: true });
-    stage.append(card, h('div.row.gap-2.mt-2', flipBtn), ratingRow, progress, doneBox);
+    cardWrap.append(hintKnown, hintUnknown, card);
+    stage.append(headerRow, timerBar, cardWrap, tapHint, h('div.row.gap-2.mt-2', flipBtn), ratingRow, doneBox);
     root.appendChild(stage);
 
     function currentEntry() {
@@ -159,36 +188,78 @@ export function mount(container, rawCtx) {
       return idx === undefined ? null : entries[idx];
     }
 
+    function fmtClock(ms) {
+      const s = Math.max(0, Math.ceil(ms / 1000));
+      return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+    }
+
+    function startTimer() {
+      if (readonly || timerId) return;
+      deadline = Date.now() + timerMs;
+      timerChip.textContent = '⏱ ' + fmtClock(timerMs);
+      timerChip.classList.remove('is-low');
+      timerBarFill.style.width = '100%';
+      timerId = setInterval(() => {
+        const left = deadline - Date.now();
+        timerChip.textContent = '⏱ ' + fmtClock(left);
+        timerBarFill.style.width = Math.max(0, (left / timerMs) * 100) + '%';
+        timerChip.classList.toggle('is-low', left <= 60000);
+        if (left <= 0) timeUp();
+      }, 250);
+    }
+
+    function stopTimer() {
+      if (timerId) clearInterval(timerId);
+      timerId = null;
+    }
+
+    function timeUp() {
+      stopTimer();
+      timedOut = true;
+      flipped = false;
+      cursor = queue.length; // renderCard() switches to the done state
+      announce(live, t('item.vocab.time_up'));
+      renderCard();
+    }
+
     function renderCard() {
       const entry = currentEntry();
       clear(card);
       cardMedia.replaceChildren();
       if (!entry) {
+        stopTimer();
         const known = Object.values(ratings).filter((v) => v === 'known').length;
         stage.classList.add('is-done');
         doneBox.hidden = false;
-        doneBox.textContent = t('item.vocab.done', { known: String(known), total: String(entries.length) });
+        doneBox.textContent = (timedOut ? t('item.vocab.time_up') + ' ' : '') + t('item.vocab.done', { known: String(known), total: String(entries.length) });
         progress.textContent = '';
+        timerChip.textContent = '⏱ ' + fmtClock(0);
         flipBtn.hidden = true;
         ratingRow.hidden = true;
+        tapHint.hidden = true;
+        cardWrap.hidden = true;
         return;
       }
-      const dir = entryDirection(config, cursor);
-      const showAnswer = flipped;
-      const text = showAnswer ? answerTextOf(entry) : promptTextOf(config, entry, cursor);
+      // Flashcards always start on the GERMAN side (translation); tapping the
+      // card flips it to the ENGLISH term.
+      const frontText = entry.translation || entry.term || '';
+      const backText = entry.term || entry.translation || '';
+      const text = flipped ? backText : frontText;
       cardSide.textContent = text || '—';
-      cardSide.classList.toggle('is-answer', showAnswer);
+      cardSide.classList.toggle('is-answer', flipped);
+      card.setAttribute('aria-label', flipped ? backText : frontText);
       card.append(cardMedia, cardSide);
       const imgUrl = assetUrlOf(entry.imageAssetId);
       if (imgUrl) cardMedia.appendChild(h('img.item-vocab-img', { src: imgUrl, alt: '' }));
       const audioUrl = assetUrlOf(entry.audioAssetId);
-      if (audioUrl && !showAnswer) {
+      if (audioUrl && !flipped) {
         cardMedia.appendChild(h('audio.item-vocab-audio', { controls: true, preload: 'metadata', src: audioUrl }));
       }
       progress.textContent = t('item.vocab.progress', { n: String(cursor + 1), total: String(queue.length) });
       flipBtn.hidden = readonly || flipped;
       ratingRow.hidden = readonly || !flipped;
-      announce(live, `${progress.textContent} ${text}`);
+      tapHint.hidden = readonly;
+      announce(live, progress.textContent + ' ' + text);
     }
 
     function advance(rating) {
@@ -205,6 +276,63 @@ export function mount(container, rawCtx) {
       renderCard();
     }
 
+    // Tap/click on the card flips it (German -> English and back).
+    let suppressTap = false;
+    cardWrap.addEventListener('click', (ev) => {
+      if (suppressTap) { suppressTap = false; return; }
+      if (ev.target.closest('button, audio, a, input, select')) return;
+      if (readonly || !currentEntry()) return;
+      flipped = !flipped;
+      renderCard();
+    });
+    cardWrap.addEventListener('keydown', (ev) => {
+      if ((ev.key === 'Enter' || ev.key === ' ') && !readonly && currentEntry()) {
+        ev.preventDefault();
+        flipped = !flipped;
+        renderCard();
+      }
+    });
+
+    // Swipe left = "I know it", swipe right = "I don't know yet" (after flip).
+    let drag = null;
+    cardWrap.addEventListener('pointerdown', (ev) => {
+      if (readonly || !currentEntry() || !flipped) return;
+      if (ev.target.closest('button, audio, a, input, select')) return;
+      drag = { startX: ev.clientX, dx: 0, id: ev.pointerId };
+      cardWrap.setPointerCapture(ev.pointerId);
+      card.classList.add('is-dragging');
+    });
+    cardWrap.addEventListener('pointermove', (ev) => {
+      if (!drag || ev.pointerId !== drag.id) return;
+      drag.dx = ev.clientX - drag.startX;
+      card.style.transform = 'translateX(' + drag.dx + 'px) rotate(' + drag.dx / 25 + 'deg)';
+      hintKnown.style.opacity = String(Math.min(1, Math.max(0, -drag.dx / 70)));
+      hintUnknown.style.opacity = String(Math.min(1, Math.max(0, drag.dx / 70)));
+    });
+    function endDrag(commit) {
+      if (!drag) return;
+      const dx = drag.dx;
+      drag = null;
+      card.classList.remove('is-dragging');
+      suppressTap = Math.abs(dx) >= 10;
+      hintKnown.style.opacity = '0';
+      hintUnknown.style.opacity = '0';
+      if (commit && flipped && Math.abs(dx) >= 70) {
+        const rating = dx < 0 ? 'known' : 'unknown';
+        card.style.transition = 'transform .18s ease-in';
+        card.style.transform = 'translateX(' + (dx < 0 ? '-' : '') + '120%) rotate(' + (dx < 0 ? -14 : 14) + 'deg)';
+        setTimeout(() => {
+          card.style.transition = '';
+          card.style.transform = '';
+          advance(rating);
+        }, 180);
+      } else {
+        card.style.transform = '';
+      }
+    }
+    cardWrap.addEventListener('pointerup', () => endDrag(true));
+    cardWrap.addEventListener('pointercancel', () => endDrag(false));
+
     flipBtn.addEventListener('click', () => {
       flipped = true;
       renderCard();
@@ -213,6 +341,7 @@ export function mount(container, rawCtx) {
     unknownBtn.addEventListener('click', () => advance('unknown'));
 
     function setResponse(response) {
+      stopTimer();
       const given = response && response.ratings && typeof response.ratings === 'object' ? response.ratings : {};
       for (const key of Object.keys(ratings)) delete ratings[key];
       for (const entry of entries) {
@@ -220,8 +349,12 @@ export function mount(container, rawCtx) {
       }
       cursor = 0;
       flipped = false;
+      timedOut = false;
       if (readonly) {
         // review: list all cards with their rating
+        stopTimer();
+        headerRow.hidden = true;
+        timerBar.hidden = true;
         clear(stage);
         const list = h('div.item-vocab-review-list');
         for (const index of order) {
@@ -249,7 +382,10 @@ export function mount(container, rawCtx) {
         }
         stage.appendChild(list);
       } else {
+        headerRow.hidden = false;
+        timerBar.hidden = false;
         renderCard();
+        startTimer();
       }
     }
 
@@ -273,6 +409,7 @@ export function mount(container, rawCtx) {
         focusFirst(root, 'button:enabled, input:enabled') || focusRoot(root);
       },
       destroy() {
+        stopTimer();
         container.replaceChildren();
       },
     };

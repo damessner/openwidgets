@@ -1362,3 +1362,20 @@ span.item-pin {
   line-height: 1.45;
 }
 
+
+/* vocabulary flashcards: timer + swipe deck */
+.item-vocab-flash-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.item-vocab-flash-header .item-vocab-progress { margin: 0; }
+.item-vocab-timer { display: inline-flex; align-items: center; gap: 4px; font-weight: 700; font-variant-numeric: tabular-nums; padding: 2px 10px; border-radius: 999px; background: var(--surface-subtle, #eef2f7); border: 1px solid var(--border, #d7dde6); }
+.item-vocab-timer.is-low { color: var(--danger, #b3261e); border-color: var(--danger, #b3261e); animation: item-vocab-pulse 1s infinite; }
+@keyframes item-vocab-pulse { 50% { opacity: .55; } }
+.item-vocab-timer-track { height: 4px; border-radius: 999px; background: var(--surface-subtle, #eef2f7); margin: 6px 0 10px; overflow: hidden; }
+.item-vocab-timer-track i { display: block; height: 100%; background: var(--primary); transition: width .25s linear; }
+.item-vocab-card-wrap { position: relative; touch-action: pan-y; }
+.item-vocab-card { cursor: pointer; user-select: none; -webkit-user-select: none; position: relative; z-index: 1; will-change: transform; }
+.item-vocab-card.is-dragging { transition: none; }
+.item-vocab-card:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
+.item-vocab-swipe-hint { position: absolute; top: 12px; z-index: 0; padding: 4px 10px; border-radius: 8px; font-weight: 700; font-size: .8em; opacity: 0; pointer-events: none; transition: opacity .1s; }
+.item-vocab-swipe-hint.left { left: -6px; background: var(--success-bg, #e6f4ea); color: var(--success, #1e7e34); border: 1px solid var(--success, #1e7e34); }
+.item-vocab-swipe-hint.right { right: -6px; background: var(--danger-bg, #fce8e6); color: var(--danger, #b3261e); border: 1px solid var(--danger, #b3261e); }
+.item-vocab-tap-hint { margin: 6px 0 0; text-align: center; }

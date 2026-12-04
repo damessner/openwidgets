@@ -50,6 +50,8 @@ export const DIRECTIONS = ['term_to_translation', 'translation_to_term', 'both']
 
 const MAX_ENTRIES = 60;
 export const MAX_SAMPLE = 50;
+export const DEFAULT_TIMER_MINUTES = 5;
+export const MAX_TIMER_MINUTES = 60;
 
 export function defaultConfig() {
   return {
@@ -104,6 +106,8 @@ function normalizeConfig(rawConfig) {
     caseSensitive: asBool(src.caseSensitive, false),
     // optional random subset per pupil (vocabulary check-up), applied client-side
     sample: Math.max(0, Math.min(MAX_SAMPLE, asFiniteNumber(src.sample, 0))),
+    // flashcard deck timer (minutes), shown on top of the card deck
+    timerMinutes: Math.max(1, Math.min(MAX_TIMER_MINUTES, Math.round(asFiniteNumber(src.timerMinutes, DEFAULT_TIMER_MINUTES)))),
     entries,
   };
 }
@@ -130,6 +134,10 @@ export function validateItem(item) {
   const rawSample = item.config.sample;
   if (rawSample !== undefined && rawSample !== null && rawSample !== 0 && (typeof rawSample !== 'number' || !Number.isInteger(rawSample) || rawSample < 1 || rawSample > MAX_SAMPLE)) {
     errors.push(`config.sample: must be 0 (all entries) or an integer between 1 and ${MAX_SAMPLE}`);
+  }
+  const rawTimer = item.config.timerMinutes;
+  if (rawTimer !== undefined && rawTimer !== null && (typeof rawTimer !== 'number' || !Number.isInteger(rawTimer) || rawTimer < 1 || rawTimer > MAX_TIMER_MINUTES)) {
+    errors.push(`config.timerMinutes: must be an integer between 1 and ${MAX_TIMER_MINUTES}`);
   }
 
   if (config.entries.length < 1) errors.push('config.entries: at least one entry is required');
@@ -338,7 +346,7 @@ export function safeDetail(detail) {
 export function sanitizeItem(item) {
   const normalized = normalizeItem(item);
   const config = normalized.config;
-  const base = { mode: config.mode, direction: config.direction, shuffle: config.shuffle, caseSensitive: config.caseSensitive, sample: config.sample || 0 };
+  const base = { mode: config.mode, direction: config.direction, shuffle: config.shuffle, caseSensitive: config.caseSensitive, sample: config.sample || 0, timerMinutes: config.timerMinutes };
 
   if (isFlashcards(config)) {
     // self-rated practice: both sides are shown on the card anyway
@@ -471,5 +479,6 @@ export function editSchema() {
     },
     { key: 'shuffle', kind: 'switch', label: { en: 'Shuffle entries', de: 'Einträge mischen' } },
     { key: 'caseSensitive', kind: 'switch', label: { en: 'Case-sensitive', de: 'Groß-/Kleinschreibung beachten' } },
+    { key: 'timerMinutes', kind: 'number', label: { en: 'Flashcard timer (minutes)', de: 'Karteikarten-Timer (Minuten)' }, min: 1, max: MAX_TIMER_MINUTES },
   ];
 }
