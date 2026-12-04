@@ -53,15 +53,25 @@ test('every worksheet starts with flashcards of its batch', () => {
   });
 });
 
-test('page 2 of every worksheet is ONLY a translation task (translate or spell)', () => {
+test('the pure translation task sits before every Tippen (input fill) and MC item', () => {
   const { worksheets } = buildUnit5Worksheets();
   worksheets.forEach((worksheet) => {
-    const secondPage = worksheet.pages[1];
-    assert.equal(secondPage.itemIds.length, 1, `pg2 of "${worksheet.title}" must contain exactly one item`);
-    const item = worksheet.items.find((i) => i.id === secondPage.itemIds[0]);
-    assert.equal(item.type, 'vocabulary');
-    assert.ok(item.config.mode === 'translate' || item.config.mode === 'spell', `pg2 mode is ${item.config.mode}`);
-    assert.equal(item.config.sample, 0, 'pg2 covers the whole batch, not a sample');
+    const pageIndexOf = (itemId) => worksheet.pages.findIndex((pg) => pg.itemIds.includes(itemId));
+    const translationItems = worksheet.items.filter(
+      (item) => item.type === 'vocabulary' && (item.config.mode === 'translate' || item.config.mode === 'spell') && item.config.sample === 0,
+    );
+    assert.equal(translationItems.length, 1, `"${worksheet.title}" must have exactly one full-batch translation task`);
+    const tPage = pageIndexOf(translationItems[0].id);
+    assert.ok(tPage >= 1, 'translation task is not on the flashcards page');
+    for (const item of worksheet.items) {
+      const isTippen = item.type === 'fill_blanks' && item.config.mode === 'input';
+      const isMc = item.type === 'multiple_choice';
+      if (isTippen || isMc) {
+        assert.ok(tPage < pageIndexOf(item.id), `${translationItems[0].id} (pg ${tPage + 1}) must come before ${item.id} (pg ${pageIndexOf(item.id) + 1})`);
+      }
+    }
+    // the translation task covers the whole batch, not a sample
+    assert.equal(translationItems[0].config.sample, 0);
   });
 });
 
