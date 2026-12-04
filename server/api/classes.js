@@ -286,9 +286,9 @@ export function classLinkForParticipant(participantRow) {
   if (!cls) return null;
   // bonus flag of this assignment within the class (⭐ chip in the student player)
   const bonusRow = one(
-    'SELECT ci.bonus AS bonus FROM class_items ci JOIN assignments s ON s.id = ci.assignment_id WHERE ci.class_id = ? AND s.code = ?',
+    'SELECT bonus FROM class_items WHERE class_id = ? AND assignment_id = ?',
     cls.id,
-    participantRow.code,
+    participantRow.assignment_id,
   );
   return { id: cls.id, code: cls.code, name: cls.name, orderMode: cls.order_mode, bonus: !!(bonusRow && bonusRow.bonus) };
 }
