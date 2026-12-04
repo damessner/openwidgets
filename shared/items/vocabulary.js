@@ -27,6 +27,7 @@ import { normalizeText, seededShuffle } from '../util.js';
 import {
   asArray,
   asBool,
+  asFiniteNumber,
   asString,
   makeResult,
   normalizeBaseItem,
@@ -48,6 +49,7 @@ export const MODES = ['flashcards', 'translate', 'quiz', 'spell', 'listen', 'exa
 export const DIRECTIONS = ['term_to_translation', 'translation_to_term', 'both'];
 
 const MAX_ENTRIES = 60;
+export const MAX_SAMPLE = 50;
 
 export function defaultConfig() {
   return {
@@ -100,6 +102,8 @@ function normalizeConfig(rawConfig) {
     direction,
     shuffle: asBool(src.shuffle, true),
     caseSensitive: asBool(src.caseSensitive, false),
+    // optional random subset per pupil (vocabulary check-up), applied client-side
+    sample: Math.max(0, Math.min(MAX_SAMPLE, asFiniteNumber(src.sample, 0))),
     entries,
   };
 }
@@ -123,6 +127,10 @@ export function validateItem(item) {
   if (!DIRECTIONS.includes(config.direction)) errors.push('config.direction: invalid');
   if (typeof config.shuffle !== 'boolean') errors.push('config.shuffle: must be a boolean');
   if (typeof config.caseSensitive !== 'boolean') errors.push('config.caseSensitive: must be a boolean');
+  const rawSample = item.config.sample;
+  if (rawSample !== undefined && rawSample !== null && rawSample !== 0 && (typeof rawSample !== 'number' || !Number.isInteger(rawSample) || rawSample < 1 || rawSample > MAX_SAMPLE)) {
+    errors.push(`config.sample: must be 0 (all entries) or an integer between 1 and ${MAX_SAMPLE}`);
+  }
 
   if (config.entries.length < 1) errors.push('config.entries: at least one entry is required');
   if (config.entries.length > MAX_ENTRIES) errors.push(`config.entries: at most ${MAX_ENTRIES} entries are allowed`);
@@ -330,7 +338,7 @@ export function safeDetail(detail) {
 export function sanitizeItem(item) {
   const normalized = normalizeItem(item);
   const config = normalized.config;
-  const base = { mode: config.mode, direction: config.direction, shuffle: config.shuffle, caseSensitive: config.caseSensitive };
+  const base = { mode: config.mode, direction: config.direction, shuffle: config.shuffle, caseSensitive: config.caseSensitive, sample: config.sample || 0 };
 
   if (isFlashcards(config)) {
     // self-rated practice: both sides are shown on the card anyway

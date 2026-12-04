@@ -110,7 +110,15 @@ export function mount(container, rawCtx) {
   const config = item.config && typeof item.config === 'object' ? item.config : {};
   const readonly = isReadOnly(ctx);
   const mode = config.mode === 'flashcards' ? 'flashcards' : 'typed';
-  const entries = entriesOf(config);
+  let entries = entriesOf(config);
+  // Optional random subset per pupil (vocabulary check-up): config.sample is
+  // drawn with the per-pupil seed (assignment:participant:item), so every pupil
+  // gets a different random selection. Not applied in match mode (its terms
+  // list is precomputed for all entries in sanitize).
+  const sample = Math.max(0, Math.min(50, Number(config.sample) || 0));
+  if (sample > 0 && sample < entries.length && config.mode !== 'match') {
+    entries = shuffled(entries, ctx, 'vocab-sample').slice(0, sample);
+  }
   const order = config.shuffle === false ? entries.map((e, i) => i) : shuffled(entries.map((e, i) => i), ctx, 'vocab');
 
   const root = itemRoot(type, ctx);
