@@ -296,10 +296,11 @@ export function mount(container, rawCtx) {
     // Swipe left = "I know it", swipe right = "I don't know yet" (after flip).
     let drag = null;
     cardWrap.addEventListener('pointerdown', (ev) => {
-      if (readonly || !currentEntry() || !flipped) return;
+      if (readonly || !currentEntry()) return;
       if (ev.target.closest('button, audio, a, input, select')) return;
       drag = { startX: ev.clientX, dx: 0, id: ev.pointerId };
-      cardWrap.setPointerCapture(ev.pointerId);
+      try { cardWrap.setPointerCapture(ev.pointerId); } catch { /* iOS can throw InvalidPointerId — bubbling still works */ }
+      cardWrap.style.touchAction = 'none'; // keep iOS from scrolling/cancelling mid-swipe
       card.classList.add('is-dragging');
     });
     cardWrap.addEventListener('pointermove', (ev) => {
@@ -314,10 +315,11 @@ export function mount(container, rawCtx) {
       const dx = drag.dx;
       drag = null;
       card.classList.remove('is-dragging');
+      cardWrap.style.touchAction = '';
       suppressTap = Math.abs(dx) >= 10;
       hintKnown.style.opacity = '0';
       hintUnknown.style.opacity = '0';
-      if (commit && flipped && Math.abs(dx) >= 70) {
+      if (commit && Math.abs(dx) >= 70) { // swipe works with or without flip
         const rating = dx < 0 ? 'known' : 'unknown';
         card.style.transition = 'transform .18s ease-in';
         card.style.transform = 'translateX(' + (dx < 0 ? '-' : '') + '120%) rotate(' + (dx < 0 ? -14 : 14) + 'deg)';
