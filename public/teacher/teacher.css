@@ -1231,3 +1231,13 @@
 
 /* hidden attribute must win over display:flex */
 .chat-panel[hidden] { display: none; }
+
+/* print: vocabulary trainer + hangman */
+table.print-vocab { border-collapse: collapse; width: 100%; }
+table.print-vocab td { border: 1px solid var(--border, #cbd5e1); padding: 4px 8px; text-align: left; }
+td.print-vocab-term { font-weight: 600; width: 50%; }
+ol.print-vocab-list { margin: 0; padding-left: 1.4em; }
+li.print-vocab-row { margin: 2px 0; display: flex; align-items: flex-end; gap: 8px; }
+.print-vocab-prompt { min-width: 40%; }
+.print-hangman-blanks { margin: 6px 0; }
+.print-hangman-blank { display: inline-block; width: 1.1em; border-bottom: 2px solid currentColor; margin-right: 5px; }

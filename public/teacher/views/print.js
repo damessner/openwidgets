@@ -221,6 +221,47 @@ function worksheetItemBody(item, showAnswers) {
       if (minWords > 0) body.appendChild(h('p.print-instruction.small.muted', t('teacher.print_min_words', { n: minWords })));
       break;
     }
+    case 'vocabulary': {
+      const entries = Array.isArray(config.entries) ? config.entries : [];
+      const mode = config.mode || 'translate';
+      const sample = Math.max(0, Math.min(50, Number(config.sample) || 0));
+      if (sample > 0 && sample < entries.length) {
+        body.appendChild(h('p.print-instruction.small.muted', t('teacher.print_vocabulary_sample', { sample: String(sample), total: String(entries.length) })));
+      }
+      if (mode === 'flashcards') {
+        // study sheet: full term ↔ translation pairs
+        body.appendChild(h('p.print-instruction.small.muted', t('teacher.print_vocabulary')));
+        const table = h('table.print-vocab');
+        for (const entry of entries) {
+          table.appendChild(h('tr', h('td.print-vocab-term', String(entry.term || '')), h('td.print-vocab-translation', String(entry.translation || ''))));
+        }
+        body.appendChild(table);
+      } else {
+        // exercise: one side printed, the other side is a write-in line
+        body.appendChild(h('p.print-instruction.small.muted', t('teacher.print_vocabulary_exercise')));
+        const list = h('ol.print-vocab-list');
+        entries.forEach((entry, index) => {
+          const dir = config.direction === 'both' ? (index % 2 === 0 ? 'term_to_translation' : 'translation_to_term') : config.direction;
+          const promptIsTerm = dir !== 'translation_to_term';
+          const row = h('li.print-vocab-row');
+          row.appendChild(h('span.print-vocab-prompt', String(promptIsTerm ? entry.term : entry.translation) || ''));
+          row.appendChild(h('span.print-blank', h('span.print-blank-line')));
+          list.appendChild(row);
+        });
+        body.appendChild(list);
+      }
+      break;
+    }
+    case 'hangman': {
+      const word = String(config.word || '');
+      const letters = Array.from(word).filter((ch) => /\p{L}/u.test(ch));
+      body.appendChild(h('p.print-instruction.small.muted', t('teacher.print_hangman', { max: String(config.maxAttempts || 8) })));
+      if (config.hint) body.appendChild(h('p.print-instruction.small.muted', String(config.hint)));
+      const blanks = h('p.print-hangman-blanks');
+      for (let i = 0; i < letters.length; i += 1) blanks.appendChild(h('span.print-hangman-blank'));
+      body.appendChild(blanks);
+      break;
+    }
     default:
       body.appendChild(h('p.small.muted', t('item.unknown_type')));
   }
