@@ -1258,7 +1258,7 @@ span.item-pin {
 .item-match-line.is-incorrect { stroke: var(--danger); }
 .item-match-cols { position: relative; z-index: 1; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-4); align-items: start; }
 .item-match-col { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
-.item-match-card { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.35rem; width: 100%; padding: 0.55rem 0.6rem; border: 2px solid var(--border); border-radius: var(--radius); background: var(--surface); cursor: pointer; font-size: 0.95rem; text-align: center; overflow-wrap: anywhere; transition: border-color 0.13s, box-shadow 0.13s, background 0.13s; }
+.item-match-card { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.35rem; width: 100%; padding: 0.55rem 0.6rem; border: 2px solid var(--border); border-radius: var(--radius); background: var(--surface); cursor: pointer; font-size: 0.95rem; text-align: center; overflow-wrap: break-word; hyphens: none; transition: border-color 0.13s, box-shadow 0.13s, background 0.13s; }
 .item-match-card:hover:not(:disabled) { border-color: var(--primary); box-shadow: var(--shadow-sm); }
 .item-match-card:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 .item-match-card.is-selected { border-color: var(--primary); background: var(--primary-soft); box-shadow: 0 0 0 3px var(--primary-soft); font-weight: 600; }
@@ -1379,3 +1379,7 @@ span.item-pin {
 .item-vocab-swipe-hint.left { left: -6px; background: var(--success-bg, #e6f4ea); color: var(--success, #1e7e34); border: 1px solid var(--success, #1e7e34); }
 .item-vocab-swipe-hint.right { right: -6px; background: var(--danger-bg, #fce8e6); color: var(--danger, #b3261e); border: 1px solid var(--danger, #b3261e); }
 .item-vocab-tap-hint { margin: 6px 0 0; text-align: center; }
+/* emoji sides in matching boards render big; captions above emoji columns */
+.item-match-text.is-emoji { font-size: 1.9rem; line-height: 1.15; }
+.item-match-card:has(.is-emoji) { padding: 0.7rem 0.6rem; }
+.item-match-col-caption { font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted, #667085); text-align: center; }

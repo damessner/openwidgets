@@ -10,11 +10,13 @@
 //    right-hand options are derived and shuffled here (deterministic seed).
 //  - sanitized student item:
 //      { shuffle, lefts: [{id, text}], rights: [{id, text}] }
-//    `rights` are already deterministically shuffled server-side and their ids
-//    ARE the pair ids, so they are rendered as-is.
-// Canonical response: { matches: { <leftPairId>: <rightPairId> } }.
+//    `rights` are already deterministically shuffled server-side, so they are
+//    rendered as-is. Right ids are derived from the right side's own content
+//    (never the pair id), so the payload cannot reveal the pairing.
+// Canonical response: { matches: { <leftPairId>: <rightEntryId> } }.
 import { registerMessages, t } from '../lib/i18n.js';
 import { h } from '../lib/dom.js';
+import { rightEntryId } from '/shared/items/match.js';
 import {
   normalizeCtx,
   isReadOnly,
@@ -43,6 +45,8 @@ registerMessages({
     'item.match.image_option': 'Bild',
     'item.match.audio_option': 'Audio',
     'item.match.connect_hint': 'Zuerst ein Kärtchen antippen, dann das passende auf der anderen Seite.',
+    'item.match.emoji_col': 'Emoji',
+    'item.match.word_col': 'Wort',
   },
   en: {
     'item.match.legend': 'Connect each word with the matching picture — tap one card, then the matching one on the other side.',
@@ -51,6 +55,8 @@ registerMessages({
     'item.match.image_option': 'Image',
     'item.match.audio_option': 'Audio',
     'item.match.connect_hint': 'Tap a card first, then the matching one on the other side.',
+    'item.match.emoji_col': 'Emoji',
+    'item.match.word_col': 'Word',
   },
 });
 
@@ -91,7 +97,9 @@ function sideBlock(side, index) {
     if (!url) return null;
     return h('audio.item-match-audio', { controls: true, preload: 'metadata', src: url });
   }
-  return h('span.item-match-text', { text: side.text || '' });
+  const span = h('span.item-match-text', { text: side.text || '' });
+  if (new RegExp('\p{Extended_Pictographic}', 'u').test(side.text || '')) span.classList.add('is-emoji');
+  return span;
 }
 
 function asEntryList(list) {
@@ -119,7 +127,7 @@ export function mount(container, rawCtx) {
       (pair) => pair && typeof pair === 'object' && pair.id !== undefined && pair.id !== null,
     );
     lefts = pairs.map((pair) => ({ id: pair.id, side: asSide(pair.left) }));
-    const rightEntries = pairs.map((pair) => ({ id: pair.id, side: asSide(pair.right) }));
+    const rightEntries = pairs.map((pair) => ({ id: rightEntryId(pair.right), side: asSide(pair.right) }));
     rights = config.shuffle === false ? rightEntries : shuffled(rightEntries, ctx, 'match-rights');
   }
 
@@ -178,7 +186,9 @@ export function mount(container, rawCtx) {
     const media = sideBlock(entry.side, index);
     // pictures/audio stand alone; text cards show their text
     if (media) return media;
-    return h('span.item-match-text', { text: sideLabel(entry.side, index) || `#${index + 1}` });
+    const span = h('span.item-match-text', { text: sideLabel(entry.side, index) || `#${index + 1}` });
+    if (new RegExp('\p{Extended_Pictographic}', 'u').test(span.textContent || '')) span.classList.add('is-emoji');
+    return span;
   }
 
   function makeCard(side, entry, index) {
@@ -257,6 +267,12 @@ export function mount(container, rawCtx) {
       if (hits) line.classList.add(hits.includes(leftId) ? 'is-correct' : 'is-incorrect');
       svg.appendChild(line);
     }
+  }
+
+  const allEmojiLeft = lefts.length > 0 && lefts.every((entry) => new RegExp('\p{Extended_Pictographic}', 'u').test(sideLabel(entry.side, 0)));
+  if (allEmojiLeft) {
+    leftCol.appendChild(h('div.item-match-col-caption', { text: t('item.match.emoji_col') }));
+    rightCol.appendChild(h('div.item-match-col-caption', { text: t('item.match.word_col') }));
   }
 
   lefts.forEach((entry, index) => {

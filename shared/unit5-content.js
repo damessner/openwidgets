@@ -204,7 +204,7 @@ export function buildUnit5Worksheets() {
       vocab('u5w1-translate', BATCH_A, { mode: 'translate', direction: 'both', points: 8, stem: 'Übersetze ALLE 15 Wörter (Deutsch ↔ Englisch).' }),
       textBlock(
         'u5w1-story',
-        'Kapitel 1 — Project 11 startet',
+        '',
         'Hi, I\'m James! Our class has got a BAND. Its name is Project 11. I\'m the SINGER and my VOICE is great. '
         + 'This is Ellie, our KEYBOARD PLAYER. Her boyfriend Dan plays the GUITAR — he\'s our GUITARIST. '
         + 'His brother Steve plays the guitar too. And our DRUMMER is Bacon. The DRUMS are really LOUD! '
@@ -275,7 +275,7 @@ export function buildUnit5Worksheets() {
       vocab('u5w2-spell', BATCH_B, { mode: 'spell', caseSensitive: true, points: 8, stem: 'Nur Rechtschreibung: tippe das englische Wort zur deutschen Bedeutung (Groß-/Kleinschreibung zählt!).' }),
       textBlock(
         'u5w2-story',
-        'Kapitel 2 — Was können wir?',
+        '',
         'Before the gig, every musician shows what they CAN do. James can SING, but he can\'t PLAY THE DRUMS. '
         + 'Ellie can PLAY THE KEYBOARD. Dan can JUGGLE — three balls! — and he can CLIMB a tree. '
         + 'Steve can RIDE A HORSE. Bacon can WIGGLE HIS EARS! Can you WALK ON YOUR HANDS? No, I can\'t! '
@@ -356,7 +356,7 @@ export function buildUnit5Worksheets() {
       vocab('u5w3-translate', BATCH_C, { mode: 'translate', direction: 'both', points: 8, stem: 'Übersetze ALLE 17 Wörter (Deutsch ↔ Englisch).' }),
       textBlock(
         'u5w3-story',
-        'Kapitel 3 — Der große Auftritt',
+        '',
         'On Saturday the GIG is in the GARAGE — our parents help us. Mum cooks in the KITCHEN, Dad works in the GARDEN. '
         + 'My BROTHER and SISTER are upstairs, my little DOG is a PET and our BEST FRIEND is here too. '
         + 'Don\'t forget your PENCIL CASE! After the test we play music — the whole family is at the gig!',
